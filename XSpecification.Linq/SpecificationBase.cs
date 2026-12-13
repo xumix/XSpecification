@@ -92,6 +92,16 @@ public abstract class SpecificationBase<TModel, TFilter>
         return (Expression<Func<TModel, bool>>)optimized;
     }
 
+    protected override Expression<Func<TModel, bool>> CombineOr(
+        IReadOnlyCollection<Expression<Func<TModel, bool>>> results)
+    {
+        ArgumentNullException.ThrowIfNull(results);
+
+        return results.Count == 0
+            ? static _ => true
+            : results.Aggregate(ParameterVisitor.OrElse);
+    }
+
     protected override Expression<Func<TModel, bool>>? CreateResultFromFilterProperty<TProperty>(
         PropertyInfo filterProp,
         Expression<Func<TModel, TProperty>>? modelProp,
@@ -107,14 +117,14 @@ public abstract class SpecificationBase<TModel, TFilter>
 
         try
         {
-            var propertyFilterType = GetPropertyFilterType(filterProp, sourceValue);
-            CheckTypeCompatibility(sourceValue, propertyFilterType);
+            var modelProperty = ReflectionHelper.GetPropertyInfo(modelProp);
+            CheckModelCompatibility(sourceValue, modelProperty.PropertyType);
 
             var context = new LinqFilterContext<TModel>
             {
                 FilterProperty = filterProp,
                 FilterPropertyValue = sourceValue,
-                ModelProperty = (modelProp.Body as MemberExpression)!.Member as PropertyInfo,
+                ModelProperty = modelProperty,
                 ModelPropertyExpression = modelProp
             };
 
@@ -125,81 +135,10 @@ public abstract class SpecificationBase<TModel, TFilter>
         catch (Exception e)
         {
             var format = "Unable to create filter {2} for property: {0}, model field: {1}";
-            _logger.LogError(e, format, filterProp.Name, modelProp.Name, GetType());
+            _logger.LogError(e, format, filterProp.Name, modelProp.Body, GetType());
             throw new AggregateException(string.Format(format, filterProp.Name, modelProp.Body, GetType().Name),
                 e);
         }
-    }
-
-    /// <summary>
-    /// Register a filter property whose value is matched against any of the supplied model
-    /// properties (logical OR). Replaces the manual pattern of calling
-    /// <c>CreateExpressionFromFilterProperty</c> for each model property and OR-ing the results.
-    /// </summary>
-    protected void OrGroup<TFilterProp>(
-        Expression<Func<TFilter, TFilterProp>> filterProp,
-        params Expression<Func<TModel, TFilterProp>>[] modelProps)
-    {
-        ArgumentNullException.ThrowIfNull(filterProp);
-        ArgumentNullException.ThrowIfNull(modelProps);
-        if (modelProps.Length == 0)
-        {
-            throw new ArgumentException("At least one model property must be specified.", nameof(modelProps));
-        }
-
-        var valueGetter = filterProp.Compile();
-        HandleField(filterProp, (prop, filter) =>
-        {
-            var value = valueGetter(filter);
-            Expression<Func<TModel, bool>>? acc = null;
-            foreach (var modelProp in modelProps)
-            {
-                var expr = CreateResultFromFilterProperty(prop, modelProp, value);
-                if (expr == null)
-                {
-                    continue;
-                }
-
-                acc = acc == null ? expr : acc.Or(expr);
-            }
-
-            return acc;
-        });
-    }
-
-    /// <summary>
-    /// Register a filter property whose value must match all of the supplied model properties
-    /// (logical AND).
-    /// </summary>
-    protected void AndGroup<TFilterProp>(
-        Expression<Func<TFilter, TFilterProp>> filterProp,
-        params Expression<Func<TModel, TFilterProp>>[] modelProps)
-    {
-        ArgumentNullException.ThrowIfNull(filterProp);
-        ArgumentNullException.ThrowIfNull(modelProps);
-        if (modelProps.Length == 0)
-        {
-            throw new ArgumentException("At least one model property must be specified.", nameof(modelProps));
-        }
-
-        var valueGetter = filterProp.Compile();
-        HandleField(filterProp, (prop, filter) =>
-        {
-            var value = valueGetter(filter);
-            Expression<Func<TModel, bool>>? acc = null;
-            foreach (var modelProp in modelProps)
-            {
-                var expr = CreateResultFromFilterProperty(prop, modelProp, value);
-                if (expr == null)
-                {
-                    continue;
-                }
-
-                acc = acc == null ? expr : acc.And(expr);
-            }
-
-            return acc;
-        });
     }
 
     /// <inheritdoc />

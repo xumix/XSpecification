@@ -93,6 +93,22 @@ public abstract class SpecificationBase<TModel, TFilter>
         return result;
     }
 
+    protected override QueryContainer CombineOr(IReadOnlyCollection<QueryContainer> results)
+    {
+        ArgumentNullException.ThrowIfNull(results);
+
+        QueryContainer? acc = null;
+        foreach (var qc in results)
+        {
+            if (qc != null)
+            {
+                acc = acc == null ? qc : acc || qc;
+            }
+        }
+
+        return acc ?? new QueryContainer();
+    }
+
     protected override QueryContainer? CreateResultFromFilterProperty<TProperty>(
         PropertyInfo filterProp,
         Expression<Func<TModel, TProperty>>? modelProp,
@@ -108,14 +124,14 @@ public abstract class SpecificationBase<TModel, TFilter>
 
         try
         {
-            var propertyFilterType = GetPropertyFilterType(filterProp, sourceValue);
-            CheckTypeCompatibility(sourceValue, propertyFilterType);
+            var modelProperty = ReflectionHelper.GetPropertyInfo(modelProp);
+            CheckModelCompatibility(sourceValue, modelProperty.PropertyType);
 
             var context = new QueryContext
             {
                 FilterProperty = filterProp,
                 FilterPropertyValue = sourceValue,
-                ModelProperty = (modelProp.Body as MemberExpression)!.Member as PropertyInfo,
+                ModelProperty = modelProperty,
                 ModelPropertyExpression = modelProp,
                 IndexFieldName = QueryHelpers.GetPropertyPath(modelProp, NamingStrategy)
             };
@@ -127,7 +143,7 @@ public abstract class SpecificationBase<TModel, TFilter>
         catch (Exception e)
         {
             var format = "Unable to create filter {2} for property: {0}, model field: {1}";
-            _logger.LogError(e, format, filterProp.Name, modelProp.Name, GetType());
+            _logger.LogError(e, format, filterProp.Name, modelProp.Body, GetType());
             throw new AggregateException(string.Format(format, filterProp.Name, modelProp.Body, GetType().Name),
                 e);
         }
@@ -141,78 +157,6 @@ public abstract class SpecificationBase<TModel, TFilter>
     protected virtual string GetIndexFieldName<T, TProp>(Expression<Func<T, TProp>> indexPath)
     {
         return QueryHelpers.GetPropertyPath(indexPath, NamingStrategy);
-    }
-
-    /// <summary>
-    /// Register a filter property whose value is matched against any of the supplied model
-    /// properties (logical OR). Replaces the manual pattern of calling
-    /// <c>CreateQueryFromFilterProperty</c> for each model property and combining the results
-    /// with <c>||</c>.
-    /// </summary>
-    protected void OrGroup<TFilterProp>(
-        Expression<Func<TFilter, TFilterProp>> filterProp,
-        params Expression<Func<TModel, TFilterProp>>[] modelProps)
-    {
-        ArgumentNullException.ThrowIfNull(filterProp);
-        ArgumentNullException.ThrowIfNull(modelProps);
-        if (modelProps.Length == 0)
-        {
-            throw new ArgumentException("At least one model property must be specified.", nameof(modelProps));
-        }
-
-        var valueGetter = filterProp.Compile();
-        HandleField(filterProp, (prop, filter) =>
-        {
-            var value = valueGetter(filter);
-            QueryContainer? acc = null;
-            foreach (var modelProp in modelProps)
-            {
-                var qc = CreateResultFromFilterProperty(prop, modelProp, value);
-                if (qc == null)
-                {
-                    continue;
-                }
-
-                acc = acc == null ? qc : acc || qc;
-            }
-
-            return acc;
-        });
-    }
-
-    /// <summary>
-    /// Register a filter property whose value must match all of the supplied model properties
-    /// (logical AND).
-    /// </summary>
-    protected void AndGroup<TFilterProp>(
-        Expression<Func<TFilter, TFilterProp>> filterProp,
-        params Expression<Func<TModel, TFilterProp>>[] modelProps)
-    {
-        ArgumentNullException.ThrowIfNull(filterProp);
-        ArgumentNullException.ThrowIfNull(modelProps);
-        if (modelProps.Length == 0)
-        {
-            throw new ArgumentException("At least one model property must be specified.", nameof(modelProps));
-        }
-
-        var valueGetter = filterProp.Compile();
-        HandleField(filterProp, (prop, filter) =>
-        {
-            var value = valueGetter(filter);
-            QueryContainer? acc = null;
-            foreach (var modelProp in modelProps)
-            {
-                var qc = CreateResultFromFilterProperty(prop, modelProp, value);
-                if (qc == null)
-                {
-                    continue;
-                }
-
-                acc = acc == null ? qc : acc && qc;
-            }
-
-            return acc;
-        });
     }
 
     /// <inheritdoc />

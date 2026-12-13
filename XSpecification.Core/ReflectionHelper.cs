@@ -13,12 +13,6 @@ namespace XSpecification.Core
             new Dictionary<string, MethodInfo>
             {
                 {
-                    nameof(Enumerable.Contains), typeof(Enumerable)
-                                                 .GetMethods()
-                                                 .First(m => m.Name == nameof(Enumerable.Contains) &&
-                                                             m.GetParameters().Length == 2)
-                },
-                {
                     nameof(Enumerable.Cast), typeof(Enumerable)
                                              .GetMethods()
                                              .First(m => m.Name == nameof(Enumerable.Cast) &&
@@ -71,7 +65,14 @@ namespace XSpecification.Core
         {
             ArgumentNullException.ThrowIfNull(func);
 
-            var res = func.Body is UnaryExpression unary ? unary.Operand : func.Body;
+            var res = func.Body;
+            while (res is UnaryExpression
+                   {
+                       NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked or ExpressionType.TypeAs
+                   } unary)
+            {
+                res = unary.Operand;
+            }
 
             if (res is MemberExpression me)
             {
@@ -107,26 +108,6 @@ namespace XSpecification.Core
                                         .Invoke(null, new object?[] { enumerable });
 
             return (IList)arrayMethod.MakeGenericMethod(type).Invoke(null, new object?[] { castedValue })!;
-        }
-
-        public static object? CallGenericMethod(
-            object instance,
-            string methodName,
-            Type genericMethodArgs,
-            params object?[] args)
-        {
-            if (instance == null)
-            {
-                throw new ArgumentNullException(nameof(instance));
-            }
-
-            var mi = GetMethodInfo(instance.GetType(),
-                methodName,
-                CommonFlags | BindingFlags.Static,
-                true,
-                args?.Length ?? -1);
-            mi = mi.MakeGenericMethod(genericMethodArgs);
-            return mi.Invoke(instance, args);
         }
 
         public static Type GetGenericElementType(this Type type)
@@ -165,33 +146,6 @@ namespace XSpecification.Core
 
                 type = type.BaseType;
             }
-        }
-
-        private static MethodInfo GetMethodInfo(
-            Type type,
-            string methodName,
-            BindingFlags flags,
-            bool generic = false,
-            int parametersCount = -1)
-        {
-            var candidates = type.GetMethods(flags).Where(
-                                     a => a.Name == methodName && a.IsGenericMethodDefinition == generic
-                                           && (parametersCount == -1 || a.GetParameters().Length == parametersCount))
-                                 .ToArray();
-
-            if (candidates.Length == 0)
-            {
-                throw new MissingMethodException(type.FullName, methodName);
-            }
-
-            if (candidates.Length > 1)
-            {
-                throw new AmbiguousMatchException($"Ambigous methods {methodName} found in type {type.FullName}");
-            }
-
-            var pi = candidates.Single();
-
-            return pi;
         }
     }
 }
