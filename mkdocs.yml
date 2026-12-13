@@ -1,8 +1,8 @@
 site_name: XSpecification
 site_description: Specification pattern for .NET — LINQ and Elasticsearch backends
-site_url: https://github.com/jit-software/XSpecification
-repo_url: https://github.com/jit-software/XSpecification
-repo_name: jit-software/XSpecification
+site_url: https://github.com/xumix/XSpecification
+repo_url: https://github.com/xumix/XSpecification
+repo_name: xumix/XSpecification
 edit_uri: edit/main/docs/
 
 theme:
