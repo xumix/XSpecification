@@ -3,28 +3,32 @@
 XSpecification 2.0 is a major release with **breaking changes**. This guide walks you through the
 upgrade with diff-style examples.
 
-> **TL;DR** — replace `IOptions<Options>` with `SpecificationConfiguration` in your specification
-> constructors, use the new `BoolFilter` / `OrGroup` helpers if applicable, switch to the
-> `XSpecification.Elasticsearch.Nest` package id if you depend on the NEST 7.x backend.
+> **TL;DR** — replace `IOptions<Options>` with `LinqSpecificationConfiguration` (LINQ) or
+> `ElasticSpecificationConfiguration` (Elasticsearch), update custom LINQ handlers for
+> `Expression<Func<TModel, bool>>?` (no `LinqKit` / `.AsExpandable()`), and migrate Elasticsearch
+> specifications from NEST 7.x to `Elastic.Clients.Elasticsearch` 9.x (the package ID stays
+> `XSpecification.Elasticsearch`).
 
 ## 1. Target framework
 
 XSpecification 2.0 multi-targets **`net8.0`** and **`net10.0`**. If you still build for `net6.0`,
 stay on the 1.x line.
 
-## 2. `IOptions<Options>` → `SpecificationConfiguration`
+## 2. `IOptions<Options>` → `LinqSpecificationConfiguration` / `ElasticSpecificationConfiguration`
 
-The 1.x base class accepted `IOptions<Options>` from `Microsoft.Extensions.Options`. 2.0
-introduces a dedicated `SpecificationConfiguration` record without a dependency on
+The 1.x base classes accepted `IOptions<Options>`. 2.0 introduces a shared
+`SpecificationConfiguration` base class and backend-specific configurations
+(`LinqSpecificationConfiguration` and `ElasticSpecificationConfiguration`), removing the dependency on
 `Microsoft.Extensions.Options.ConfigurationExtensions`.
 
 ```diff
++// LINQ specification
  public sealed class CustomerSpec : SpecificationBase<Customer, CustomerFilter>
  {
      public CustomerSpec(
          ILogger<CustomerSpec> logger,
 -        IOptions<Options> options,
-+        SpecificationConfiguration configuration,
++        LinqSpecificationConfiguration configuration,
          IFilterHandlerPipeline<Customer> pipeline)
 -        : base(logger, options, pipeline)
 +        : base(logger, configuration, pipeline)
@@ -33,10 +37,26 @@ introduces a dedicated `SpecificationConfiguration` record without a dependency 
  }
 ```
 
-The legacy `IOptions<Options>` constructor is still available behind `[Obsolete]` and will be
-removed in 3.0.
+```diff
++// Elasticsearch specification
+ public sealed class CustomerElasticSpec : SpecificationBase<CustomerDoc, CustomerFilter>
+ {
+     public CustomerElasticSpec(
+         ILogger<CustomerElasticSpec> logger,
+-        IOptions<Options> options,
++        ElasticSpecificationConfiguration configuration,
+         IFilterHandlerPipeline pipeline)
+-        : base(logger, options, pipeline)
++        : base(logger, configuration, pipeline)
+     {
+     }
+ }
+```
 
-The DI extension signature changed too:
+The legacy `IOptions<Options>` constructor overloads are still available behind `[Obsolete]` and
+are automatically wired in DI via `TryAddSingleton` until 3.0.
+
+The DI registration signature changed as well (no more `.Configure(...)` on `OptionsBuilder`):
 
 ```diff
  services
@@ -47,11 +67,91 @@ The DI extension signature changed too:
 +        configure: c => c.DisablePropertyAutoHandling = false);
 ```
 
-## 3. `FilterHandlerCollection` no longer inherits from `LinkedList<Type>`
+### Strict `DisablePropertyAutoHandling = true`
 
-`IFilterHandlerCollection` no longer exposes `LinkedListNode<Type>` based members. If you walked
-the collection manually using `First`/`Last`/`Next`, switch to the new `EnumerateReversed()` (or
-plain `IEnumerable<Type>`).
+In 2.0, setting `DisablePropertyAutoHandling = true` enforces strict explicit coverage of **every**
+filter property (including properties whose name matches a property on `TModel`). Any property not
+explicitly registered with `HandleField`, `IgnoreField`, `OrGroup`, or `AndGroup` throws
+`InvalidOperationException` on first use or during `ValidateSpecifications()`.
+
+### Eager DI validation
+
+`cfg.AddSpecification<TSpec>()` and `cfg.AddSpecifications(...)` now validate each type immediately
+at registration time and throw `ArgumentException` if a type is `null`, abstract, open-generic, or
+does not implement the backend's `ISpecification`.
+
+## 3. `XSpecification.Linq` — `LinqKit` & `Linq.Expression.Optimizer` removed
+
+`XSpecification.Linq` no longer depends on `LinqKit.Core` or `Linq.Expression.Optimizer` (or
+transitive `FSharp.Core`). Expressions are combined directly using `XSpecification.Core.ParameterVisitor`,
+so EF Core queries no longer require `.AsExpandable()`:
+
+```diff
+ var predicate = spec.CreateFilterExpression(filter);
+ var customers = await dbContext.Customers
+-    .AsExpandable()
+     .Where(predicate)
+     .ToListAsync(ct);
+```
+
+If you wrote custom `XSpecification.Linq.Handlers.IFilterHandler` implementations, note that
+`LinqFilterContext<TModel>.Expression` changed from `LinqKit.ExpressionStarter<TModel>` to
+`Expression<Func<TModel, bool>>?`, and `KnownExpressions<TModel>` was removed:
+
+```diff
+ public void Handle<TModel>(LinqFilterContext<TModel> ctx, Action<LinqFilterContext<TModel>> next)
+ {
+-    ctx.Expression.And(predicate);
++    ctx.And(predicate);
+     next(ctx);
+ }
+```
+
+All built-in handlers now dispatch on the runtime type of `context.FilterPropertyValue` (rather than
+the static property type) in a unified order: `Constant`, `Enumerable`, `Nullable`, `Bool`, `List`,
+`String`, `Range`.
+
+## 4. `XSpecification.Elasticsearch` — rewritten on `Elastic.Clients.Elasticsearch` 9.x
+
+`XSpecification.Elasticsearch` keeps its `PackageId` (`XSpecification.Elasticsearch`) and is fully
+rewritten directly on `Elastic.Clients.Elasticsearch` 9.x (`NEST`, `Elasticsearch.Net`, and
+`Newtonsoft.Json` have been removed). If you must remain on NEST 7.x, stay on `XSpecification.Elasticsearch` 1.x.
+
+Key changes:
+
+- **Query return type:** `CreateFilterQuery` now returns `Elastic.Clients.Elasticsearch.QueryDsl.Query`
+  instead of `Nest.QueryContainer`.
+- **Search execution:** pass the query directly to `SearchAsync`:
+
+```diff
+-QueryContainer query = _spec.CreateFilterQuery(filter);
+-var response = await _nestClient.SearchAsync<CustomerDoc>(s => s.Query(_ => query), ct);
++Query query = _spec.CreateFilterQuery(filter);
++var response = await _elasticClient.SearchAsync<CustomerDoc>(s => s.Query(query), ct);
+```
+
+- **Field naming (`Newtonsoft.Json` → `System.Text.Json`):** NEST attributes (`[Text]`, `[Number]`,
+  `[Date]`, `[Keyword]`) and `SpecificationBase.NamingStrategy` are replaced by `[JsonPropertyName]`
+  and `protected virtual JsonNamingPolicy FieldNamingPolicy => JsonNamingPolicy.CamelCase;` (override
+  `FieldNamingPolicy` on your specification if your indices use e.g. `JsonNamingPolicy.SnakeCaseLower`).
+- **Full-text, boost, and scoring (`ConfigureField`):** replace NEST model attributes with
+  `ConfigureField` in your specification constructor:
+
+```csharp
+ConfigureField(m => m.Title, isFullText: true, boost: 2.0f);
+```
+
+- **Default non-scoring filters:** `ElasticSpecificationConfiguration.DisableScoring` defaults to
+  `true`, placing structured filters into cacheable `bool.filter` clauses and full-text fields
+  (`isFullText: true`) into scoring `bool.must` clauses inside a single flat `BoolQuery`.
+- **Custom ES handlers:** `QueryContext` provides `IndexFieldName`, `DisableScoring`, `IsFullText`,
+  `Boost`, `AddQuery(Query, bool? disableScoring = null)`, `AddMustNot(Query)`, and `BuildQuery()`.
+
+## 5. `FilterHandlerCollection` no longer inherits from `LinkedList<Type>`
+
+`IFilterHandlerCollection` no longer exposes `LinkedListNode<Type>`-based members. If you walked
+the collection manually using `First`/`Last`/`Next`, switch to `EnumerateReversed()` or plain
+`IEnumerable<Type>`:
 
 ```diff
 -foreach (var node = collection.First; node != null; node = node.Next)
@@ -60,29 +160,31 @@ plain `IEnumerable<Type>`).
 +    Use(type);
 ```
 
-## 4. `UnmatchedProps` is read-only via `UnhandledFilterProperties`
+## 6. `UnmatchedProps` is read-only via `UnhandledFilterProperties`
 
 `SpecificationBase.UnmatchedProps` is `[Obsolete]` and points at the same backing list. New code
-should read `UnhandledFilterProperties` (an `IReadOnlyCollection<string>`) and let the runtime
-manage the list through `HandleField` / `IgnoreField`.
+should read `UnhandledFilterProperties` (`IReadOnlyCollection<string>`) and let the base class manage
+registration through `HandleField`, `IgnoreField`, `OrGroup`, and `AndGroup`.
 
-## 5. Typo fixes
+## 7. Typo fixes
 
-- `ExpressionExtensions.CreateClousre` → `CreateClosure` (legacy name kept as `[Obsolete]` until
-  3.0).
-- Test fixtures `ElsaticTestFilter` → `ElasticTestFilter` (and `IncompatibleElsaticTestFilter` →
-  `IncompatibleElasticTestFilter`). Internal-only, no consumer impact unless you reference the
-  test assembly directly.
+- `ExpressionExtensions.CreateClousre` → `CreateClosure` (`CreateClousre` is kept as `[Obsolete]`
+  until 3.0).
 
-## 6. New helpers
+## 8. New primitives, helpers, and behavioral fixes
 
-- **`BoolFilter`** — tri-state boolean filter (unset / `true` / `false`).
-- **`OrGroup`** / **`AndGroup`** — fluent helpers on `SpecificationBase` that replace the manual
-  pattern of calling `CreateExpressionFromFilterProperty` for each model property and combining
-  the results.
-- **`SpecificationCompositionExtensions.And` / `.Or`** — compose two specs sharing the same
-  `TModel` / `TFilter` into a combined predicate or query.
-- **Async surface** — `CreateFilterExpressionAsync(filter, ct)` and `CreateFilterQueryAsync(filter, ct)`.
+- **`BoolFilter` & `BoolFilterHandler`** — tri-state boolean filter (`null` unset / `true` / `false`)
+  with `IsNull` / `IsNotNull` support.
+- **`NullableFilterBase`** — shared base for `BoolFilter`, `StringFilter`, `ListFilter<T>`, and
+  `RangeFilter<T>` with mutually exclusive `IsNull` and `IsNotNull`.
+  - `IsNull = true` short-circuits subsequent value checks.
+  - `IsNotNull = true` combines with value rules (`RangeFilter`, `StringFilter`, `ListFilter`, `BoolFilter`)
+    using `AND`.
+- **`ListFilter<T>` empty-set contract** — `Values == null` is unset (no clause emitted), while a
+  non-null empty collection `Values = []` filters for an empty set (matches nothing, or matches
+  everything when `IsInverted = true`).
+- **`OrGroup<TFilterProp, TModelProp>` / `AndGroup<TFilterProp, TModelProp>`** — fluent helpers on
+  `Core.SpecificationBase` that work across differing filter and model property types:
 
 ```diff
  // Before
@@ -90,55 +192,24 @@ manage the list through `HandleField` / `IgnoreField`.
  {
      var n = CreateExpressionFromFilterProperty(prop, m => m.Name, filter.Search);
      var l = CreateExpressionFromFilterProperty(prop, m => m.ListName, filter.Search);
-     return n != null && l != null ? n.Or(l) : (n ?? l);
+     return n != null && l != null
+         ? ParameterVisitor.OrElse(n, l)
+         : (n ?? l);
  });
 
  // After
  OrGroup(f => f.Search, m => m.Name, m => m.ListName);
 ```
 
-## 7. Elasticsearch — package split
-
-The 1.x package `XSpecification.Elasticsearch` is now an alias for the NEST 7.x backend. If you
-explicitly want to track the NEST backend, depend on the new id:
-
-```diff
-- <PackageReference Include="XSpecification.Elasticsearch" Version="1.x" />
-+ <PackageReference Include="XSpecification.Elasticsearch.Nest" Version="2.0.0" />
-```
-
-To migrate to the modern Elastic.Clients.Elasticsearch 8.x client:
-
-```xml
-<PackageReference Include="XSpecification.Elasticsearch.V8" Version="2.0.0" />
-```
-
-The shared `IQueryNode` AST in `XSpecification.Elasticsearch.Abstractions` lets you reuse
-specifications across both backends.
-
-## 8. Source generator
-
-If you target AOT or care about reflection-free hot paths:
-
-```bash
-dotnet add package XSpecification.SourceGenerator
-```
-
-You'll get compile-time `XSPEC001` warnings for unmapped filter properties — promote those to
-errors in your `.csproj` if you want hard guarantees:
-
-```xml
-<PropertyGroup>
-  <WarningsAsErrors>$(WarningsAsErrors);XSPEC001</WarningsAsErrors>
-</PropertyGroup>
-```
+- **`SpecificationCompositionExtensions.And` / `.Or`** — compose two LINQ or Elasticsearch
+  specifications sharing the same `TModel` and `TFilter`.
 
 ## 9. Quick checklist
 
-- [ ] Switch `IOptions<Options>` to `SpecificationConfiguration` in spec ctors.
-- [ ] Rename `OptionsBuilder<Options>`-returning chains in `Add*Specification`.
-- [ ] Replace `LinkedListNode<Type>` walks of `IFilterHandlerCollection`.
-- [ ] Audit references to `UnmatchedProps`; switch to `UnhandledFilterProperties`.
-- [ ] Run the build with `XSPEC001` warnings enabled (after adding the source generator) to find
-  filter properties that silently slipped through.
-- [ ] Review NEST vs ES client v8 — split your code base accordingly.
+- [ ] Target `net8.0` or `net10.0`.
+- [ ] Switch `IOptions<Options>` to `LinqSpecificationConfiguration` / `ElasticSpecificationConfiguration` in spec constructors (or rely temporarily on the `[Obsolete]` bridge).
+- [ ] Replace `.Configure(...)` chains on `Add*Specification` with the `configure:` parameter.
+- [ ] Remove `.AsExpandable()`, `LinqKit`, and `ExpressionOptimizer` references; update custom LINQ `IFilterHandler` implementations to use `Expression<Func<TModel, bool>>?` and `ctx.And(...)` / `ctx.Or(...)`.
+- [ ] Migrate `XSpecification.Elasticsearch` callers from `QueryContainer` / NEST attributes to `Elastic.Clients.Elasticsearch.QueryDsl.Query`, `ConfigureField(...)`, `[JsonPropertyName]`, and `FieldNamingPolicy`.
+- [ ] Replace `LinkedListNode<Type>` walks of `IFilterHandlerCollection` and references to `UnmatchedProps`.
+- [ ] If using `DisablePropertyAutoHandling = true`, verify all filter properties are explicitly handled or ignored (`serviceProvider.ValidateSpecifications()`).

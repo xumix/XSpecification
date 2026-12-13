@@ -1,45 +1,50 @@
 # Specifications
 
-A *specification* is a single class that owns the rules for translating a *filter* (a plain DTO)
-into a query against a *model* (an entity or an Elasticsearch document).
+A *specification* owns the rules for translating a *filter* (a plain DTO) into a query against a
+*model* (an EF Core entity or an Elasticsearch document).
 
 ```mermaid
 flowchart LR
-    Filter[Pojo Filter] --> Spec[SpecificationBase&lt;TModel, TFilter&gt;]
+    Filter[Filter DTO] --> Spec["SpecificationBase&lt;TModel, TFilter&gt;"]
     Spec --> Pipeline[Filter Handler Pipeline]
-    Pipeline -->|LINQ backend| LinqExpr["Expression&lt;Func&lt;T, bool&gt;&gt;"]
-    Pipeline -->|NEST 7.x| NestQC["Nest.QueryContainer"]
-    Pipeline -->|ES Client v8| V8Query["Elastic.Clients.Elasticsearch.Query"]
+    Pipeline -->|LINQ backend| LinqExpr["Expression&lt;Func&lt;TModel, bool&gt;&gt;"]
+    Pipeline -->|Elasticsearch backend| EsQuery["Elastic.Clients.Elasticsearch.QueryDsl.Query"]
 ```
 
-The base class `XSpecification.Core.SpecificationBase<TModel, TFilter, TResult>` does the heavy
-lifting: it walks every public property on `TFilter` and dispatches it to a backend-specific handler
-pipeline. Each backend exposes a stronger-typed wrapper:
+The base class `XSpecification.Core.SpecificationBase<TModel, TFilter, TResult>` inspects public
+readable non-indexer properties on `TFilter` and dispatches them through the backend handler
+pipeline. Each backend provides a typed base class:
 
-- `XSpecification.Linq.SpecificationBase<TModel, TFilter>`
-- `XSpecification.Elasticsearch.SpecificationBase<TModel, TFilter>` (NEST 7.x)
+- `XSpecification.Linq.SpecificationBase<TModel, TFilter>` (accepts `LinqSpecificationConfiguration`)
+- `XSpecification.Elasticsearch.SpecificationBase<TModel, TFilter>` (accepts `ElasticSpecificationConfiguration`)
 
-## Conventions
+## Conventions & explicit mappings
 
-- Filter property names matching a model property are auto-handled by the registered handlers.
-- For unmapped names (e.g. virtual filters, multi-property OR groups) use `HandleField` /
-  `IgnoreField` / `OrGroup` / `AndGroup` in the constructor.
-- Unhandled filter properties throw `InvalidOperationException` on first use.
+- **Auto-handling (`DisablePropertyAutoHandling = false`, default):** filter properties whose name
+  matches a property on `TModel` are automatically mapped; properties without a matching model
+  property must be handled with `HandleField`, `IgnoreField`, `OrGroup`, or `AndGroup`.
+- **Strict mode (`DisablePropertyAutoHandling = true`):** auto-handling is disabled for **all**
+  filter properties (including those with the same name on `TModel`). Every filter property must be
+  explicitly mapped or ignored in the constructor.
+- **Multi-property groups:** `OrGroup<TFilterProp, TModelProp>` and `AndGroup<TFilterProp, TModelProp>`
+  evaluate one filter property against multiple model properties (e.g., searching `Name` OR `Email`).
+- Unhandled filter properties throw `InvalidOperationException` on first use (and during startup
+  validation).
 
 ## Composing specifications
 
-Two specifications that share `TModel` and `TFilter` can be composed:
+Two specifications that share `TModel` and `TFilter` can be composed with `.And` or `.Or`:
 
 ```csharp
 var predicate = customerSpec.And(loyaltySpec, filter);
+var combinedQuery = elasticCustomerSpec.Or(elasticVipSpec, filter);
 ```
 
-The extension methods live in
-`XSpecification.Linq.SpecificationCompositionExtensions` and
+These extension methods live in `XSpecification.Linq.SpecificationCompositionExtensions` and
 `XSpecification.Elasticsearch.SpecificationCompositionExtensions`.
 
 ## Validating at startup
 
-Call `serviceProvider.ValidateSpecifications()` after `BuildServiceProvider()` to make sure every
-registered specification builds successfully against a default filter. Failures aggregate into a
-single `AggregateException` so you can see all problems at once.
+Call `serviceProvider.ValidateSpecifications()` after building your DI container to verify that
+every registered specification covers all of its filter properties and builds cleanly against a
+default filter instance. Any failures are aggregated into a single `AggregateException`.

@@ -8,16 +8,10 @@
     dotnet add package XSpecification.Linq
     ```
 
-=== "Elasticsearch (NEST 7.x)"
+=== "Elasticsearch (9.x) backend"
 
     ```bash
-    dotnet add package XSpecification.Elasticsearch.Nest
-    ```
-
-=== "Elasticsearch (Elastic.Clients.Elasticsearch 8.x)"
-
-    ```bash
-    dotnet add package XSpecification.Elasticsearch.V8
+    dotnet add package XSpecification.Elasticsearch
     ```
 
 ## Define a filter
@@ -28,6 +22,7 @@ using XSpecification.Core;
 public sealed class CustomerFilter
 {
     public StringFilter Name { get; set; } = new();
+    public StringFilter Search { get; set; } = new();
     public RangeFilter<DateTime> RegisteredAt { get; set; } = new();
     public ListFilter<int> StatusIn { get; set; } = new();
     public BoolFilter IsVip { get; set; } = new();
@@ -38,17 +33,16 @@ The primitives in `XSpecification.Core` cover the most common filter shapes:
 
 | Primitive          | Use case                                                |
 |--------------------|---------------------------------------------------------|
-| `StringFilter`     | starts-with / ends-with / contains / equals on strings  |
+| `StringFilter`     | equals / contains / starts-with / ends-with / inverted  |
 | `RangeFilter<T>`   | inclusive/exclusive numeric or date ranges, null checks |
-| `ListFilter<T>`    | "value is in this set" (terms query / `Contains`)       |
+| `ListFilter<T>`    | "value is in this set" (`IN` / `terms`, `IsInverted`)   |
 | `BoolFilter`       | tri-state boolean: unset, `true`, `false`               |
-| any `INullable`    | explicit null/not-null checks                            |
+| `INullableFilter`  | explicit `IsNull` / `IsNotNull` checks across filters   |
 
 ## Define a specification
 
 ```csharp
 using Microsoft.Extensions.Logging;
-using XSpecification.Core;
 using XSpecification.Linq;
 using XSpecification.Linq.Pipeline;
 
@@ -56,19 +50,24 @@ public sealed class CustomerSpec : SpecificationBase<Customer, CustomerFilter>
 {
     public CustomerSpec(
         ILogger<CustomerSpec> logger,
-        SpecificationConfiguration configuration,
+        LinqSpecificationConfiguration configuration,
         IFilterHandlerPipeline<Customer> pipeline)
         : base(logger, configuration, pipeline)
     {
-        // Filter property is matched to a model property by name automatically.
-        // Use HandleField to override or to handle complex cases.
+        // Filter properties with the same name as a model property (such as IsVip)
+        // are auto-mapped when DisablePropertyAutoHandling is false.
+        // Use HandleField to map differently-named properties:
         HandleField(f => f.Name, m => m.FullName);
+        HandleField(f => f.RegisteredAt, m => m.CreatedAt);
+        HandleField(f => f.StatusIn, m => m.Status);
 
-        // Use OrGroup/AndGroup to query multiple model properties with one filter value.
-        OrGroup(f => f.Name, m => m.FullName, m => m.Nickname);
+        // Use OrGroup / AndGroup to match a separate filter property against multiple model properties:
+        OrGroup(f => f.Search, m => m.FullName, m => m.Nickname);
     }
 }
 ```
+
+> Each filter property can only have one explicit mapping (`HandleField`, `IgnoreField`, `OrGroup`, or `AndGroup`). Registering two handlers for the same filter property throws `InvalidOperationException`.
 
 ## Wire up DI
 
@@ -77,10 +76,13 @@ services.AddLinqSpecification(cfg =>
 {
     cfg.AddSpecification<CustomerSpec>();
 });
+
+// Optionally validate every registered specification at startup:
+serviceProvider.ValidateSpecifications();
 ```
 
-For Elasticsearch backends use `services.AddElasticSpecification(...)` (NEST 7.x) or the equivalent
-extension shipped by `XSpecification.Elasticsearch.V8`.
+For the Elasticsearch backend, register with `services.AddElasticSpecification(...)` and inject
+`ElasticSpecificationConfiguration` and `IFilterHandlerPipeline` from `XSpecification.Elasticsearch`.
 
 ## Use the specification
 
@@ -99,11 +101,7 @@ public sealed class CustomerQueries
     public Task<List<Customer>> Search(CustomerFilter filter, CancellationToken ct = default)
     {
         var predicate = _spec.CreateFilterExpression(filter);
-        return _db.Set<Customer>().AsExpandable().Where(predicate).ToListAsync(ct);
+        return _db.Set<Customer>().Where(predicate).ToListAsync(ct);
     }
 }
 ```
-
-For an async-friendly contract, use `CreateFilterExpressionAsync` (LINQ) or
-`CreateFilterQueryAsync` (Elasticsearch). They currently delegate to the synchronous implementation
-but accept a `CancellationToken` and have a stable signature for future I/O-bound visitors.

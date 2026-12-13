@@ -3,7 +3,7 @@ site_description: Specification pattern for .NET — LINQ and Elasticsearch back
 site_url: https://github.com/xumix/XSpecification
 repo_url: https://github.com/xumix/XSpecification
 repo_name: xumix/XSpecification
-edit_uri: edit/main/docs/
+edit_uri: edit/master/docs/
 
 theme:
   name: material
@@ -57,8 +57,6 @@ nav:
       - Pipeline: concepts/pipeline.md
   - Backends:
       - LINQ (EF Core): backends/linq.md
-      - Elasticsearch (NEST 7.x): backends/elasticsearch-nest.md
-      - Elasticsearch (Elastic.Clients.Elasticsearch 8.x): backends/elasticsearch-v8.md
-  - Migration guide: migration.md
+      - Elasticsearch: backends/elasticsearch.md
   - Performance: performance.md
-  - Source generator: source-generator.md
+  - Migration guide: https://github.com/xumix/XSpecification/blob/master/MIGRATION.md

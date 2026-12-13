@@ -148,7 +148,7 @@ public partial class RangeFilterHandler : IFilterHandler
         return query;
     }
 
-    private static DateMath ToDateMath(object value) =>
+    private static DateMathExpression ToDateMath(object value) =>
         value switch
         {
             DateTime dt => DateMath.Anchored(dt),

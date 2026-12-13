@@ -1,8 +1,9 @@
 # LINQ backend
 
-`XSpecification.Linq` produces `Expression<Func<TModel, bool>>` predicates that can be applied to
-any `IQueryable<T>` (EF Core, in-memory `IEnumerable`, NHibernate, etc.). The output is optimised
-through `Linq.Expression.Optimizer` to avoid trivially-true / trivially-false sub-expressions.
+`XSpecification.Linq` produces `Expression<Func<TModel, bool>>` predicates that work directly with
+any `IQueryable<T>` (EF Core, in-memory `AsQueryable()`, etc.) without `LinqKit`, `Expression.Invoke`,
+or third-party expression optimizers. Sub-expressions are merged directly with
+`XSpecification.Core.ParameterVisitor` so LINQ providers translate queries natively.
 
 ## Registering
 
@@ -12,30 +13,59 @@ services.AddLinqSpecification(cfg =>
     cfg.AddSpecification<CustomerSpec>();
 });
 
-// Optional second parameter: tweak SpecificationConfiguration.
+// Optional second parameter: customize LinqSpecificationConfiguration.
 services.AddLinqSpecification(
     configureAction: cfg => cfg.AddSpecification<CustomerSpec>(),
     configure: c => c.DisablePropertyAutoHandling = true);
 ```
 
-## Building a predicate
+## Defining a specification
+
+```csharp
+using Microsoft.Extensions.Logging;
+using XSpecification.Linq;
+using XSpecification.Linq.Pipeline;
+
+public sealed class CustomerSpec : SpecificationBase<Customer, CustomerFilter>
+{
+    public CustomerSpec(
+        ILogger<CustomerSpec> logger,
+        LinqSpecificationConfiguration configuration,
+        IFilterHandlerPipeline<Customer> pipeline)
+        : base(logger, configuration, pipeline)
+    {
+        HandleField(f => f.Search, m => m.FullName);
+        OrGroup(f => f.AnyName, m => m.FirstName, m => m.LastName);
+    }
+}
+```
+
+## Building and executing a predicate
 
 ```csharp
 var predicate = spec.CreateFilterExpression(filter);
 var customers = await dbContext.Customers
-    .AsExpandable()
     .Where(predicate)
-    .ToListAsync();
+    .ToListAsync(cancellationToken);
 ```
 
-`AsExpandable()` from LinqKit is required when the predicate uses `PredicateBuilder.New<T>()`
-(which the library does internally to combine sub-expressions).
+When no filter properties produce a condition, `CreateFilterExpression(filter)` returns
+`static _ => true`.
 
-## Async surface
+## Composing specifications
+
+Two LINQ specifications sharing the same `TModel` and `TFilter` can be composed with `And` or `Or`
+via `SpecificationCompositionExtensions`:
 
 ```csharp
-var predicate = await spec.CreateFilterExpressionAsync(filter, cancellationToken);
+var combined = activeSpec.And(vipSpec, filter);
+var customers = await dbContext.Customers
+    .Where(combined)
+    .ToListAsync(cancellationToken);
 ```
 
-The async overload currently delegates to the synchronous implementation; the contract is stable
-for future I/O-bound visitors.
+## Custom handlers and `LinqFilterContext<TModel>`
+
+Custom `IFilterHandler` implementations combine predicates onto `LinqFilterContext<TModel>` using
+`context.And(predicate)` or `context.Or(predicate)` (which rebind parameters via `ParameterVisitor`)
+or by setting `context.Expression` directly.

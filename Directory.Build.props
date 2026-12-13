@@ -31,37 +31,33 @@
 
   <PropertyGroup Label="Diagnostics">
     <!--
-      Suppression list. The intent is to remove most of these suppressions during Phase 2 of the
-      modernization roadmap (after the actual code is updated).
-        NU1605/NU1107/NU1008/NU1507 - downgrade / floating version analyzer noise on multi-target packages
+      Suppression list for remaining intentional or deferred analyzer rules:
+        NU1605/NU1107/NU1008/NU1507 - NuGet downgrade / version analyzer noise on multi-target packages
         CS1591 - missing XML doc on public members (gradual rollout of XML docs)
-        DV2001 - dotnet validate noise
-        CA1062 - argument null checks; will be added back in Phase 2
-        CA1305 - IFormatProvider; logging strings, low risk
-        CA1711 - identifiers shouldn't have type names (Filter, Specification)
-        CA1716 - reserved keywords; intentional naming
-        CA1720 - identifiers shouldn't contain type names
-        CA1724 - type names matching namespace
-        CA1819 - properties shouldn't return arrays; current public API uses arrays
-        CA1822 - members can be marked static; mostly false positives on virtuals
-        CA1031 - generic catch; intentional in pipeline error handling
-        CA1014 - assembly should be marked CLSCompliant
-        CA1056 - URI parameters as string
-        CA1008 - enum should have zero value
-        CA2227 - collection properties should be read-only; design decision
-        CA2234 - URI overloads
         CS1574 - XML cref to non-existent symbol
-      Phase 1 additions (analyzer noise expected to be addressed in Phase 2):
-        CA1305 - IFormatProvider in logging templates / Convert.ToDouble (Elasticsearch)
-        CA1812 - internal class never instantiated (FilterHandlerPipeline created via DI)
-        CA1848 - LoggerMessage source-generator pattern (will adopt in Phase 2)
-        CA1852 - sealable internal types (will be cleaned up in Phase 2)
-        CA1859 - concrete dictionary types (will be cleaned up in Phase 2)
-        CA1860 - Count vs Any() (will be cleaned up in Phase 2)
-        CA2254 - logging template should not vary (will be cleaned up in Phase 2)
-        CS8618 - non-nullable property without ctor init (QueryContext.IndexFieldName)
+        DV2001 - dotnet validate noise
+        CA1002 - do not expose generic lists
+        CA1008 - enums should have zero value
+        CA1010 - generic interface should also be implemented
+        CA1014 - assembly should be marked CLSCompliant
+        CA1031 - generic catch; intentional in pipeline error handling
+        CA1040 - avoid empty marker interfaces
+        CA1056 - URI parameters as string
+        CA1200 - avoid cref tags with prefix
+        CA1305 - IFormatProvider in formatting / logging strings
+        CA1510 - ArgumentNullException.ThrowIfNull suggestions
+        CA1710/CA1711/CA1716/CA1720/CA1724 - naming rules (Filter, Specification, keywords, namespaces)
+        CA1812 - internal class never instantiated directly (FilterHandlerPipeline/handlers created via DI)
+        CA1819 - properties shouldn't return arrays
+        CA1822 - members can be marked static
+        CA1848 - LoggerMessage source-generator pattern
+        CA2225 - operator overloads have named alternates
+        CA2227 - collection properties should be read-only; filter DTO design decision
+        CA2234 - URI overloads
+        CA2254 - logging template should not vary
+        CA2263 - prefer generic overload when type is known
     -->
-    <NoWarn>$(NoWarn);NU1605;NU1107;NU1008;NU1507;CS1591;DV2001;CA1002;CA1010;CA1040;CA1200;CA1305;CA1510;CA1710;CA1711;CA1716;CA1720;CA1724;CA1819;CA1822;CA1031;CA1014;CA1056;CA1008;CA2225;CA2227;CA2234;CS1574;CA1812;CA1848;CA1852;CA1859;CA1860;CA1873;CA2254;CA2263;CS8618</NoWarn>
+    <NoWarn>$(NoWarn);NU1605;NU1107;NU1008;NU1507;CS1591;DV2001;CA1002;CA1010;CA1040;CA1200;CA1305;CA1510;CA1710;CA1711;CA1716;CA1720;CA1724;CA1819;CA1822;CA1031;CA1014;CA1056;CA1008;CA2225;CA2227;CA2234;CS1574;CA1812;CA1848;CA2254;CA2263</NoWarn>
     <WarningsAsErrors>CS0649;CS0169</WarningsAsErrors>
     <SuppressTfmSupportBuildWarnings>true</SuppressTfmSupportBuildWarnings>
   </PropertyGroup>

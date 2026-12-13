@@ -2,20 +2,21 @@
 
 ## Hot-path optimisations (2.0)
 
-| Hot path                              | Before                                                              | 2.0                                                              |
-|---------------------------------------|---------------------------------------------------------------------|------------------------------------------------------------------|
-| Pipeline DI resolution                | `GetRequiredService(handlerType)` per `Execute` call               | Resolved once per pipeline, cached behind `Lazy<Action<T>>`      |
-| `CreateResultFromFilterProperty`      | `MakeGenericMethod` + `MethodInfo.Invoke` per call                 | Compiled `Expression.Lambda` cached in `ConcurrentDictionary`    |
-| Static method-info lookups            | `IDictionary<string, MethodInfo>`                                  | `FrozenDictionary<string, MethodInfo>`                           |
-| Unhandled-property check              | `Any()` per `CreateFilterResult` call                              | One-shot validation on first use                                 |
+| Hot path | 1.x | 2.0 |
+| --- | --- | --- |
+| Pipeline DI resolution | `GetRequiredService(handlerType)` per `Execute` call | Resolved once per pipeline and cached behind `Lazy<Action<TContext>>` |
+| `CreateResultFromFilterProperty` | `MakeGenericMethod` + `MethodInfo.Invoke` per call | Compiled `Expression.Lambda` dispatcher cached in `ConcurrentDictionary` |
+| Static method-info lookups | Mutable `IDictionary<string, MethodInfo>` | `FrozenDictionary<string, MethodInfo>` |
+| Unhandled-property check | `Any()` per `CreateFilterResult` call | One-shot `volatile` validation on first use |
+| LINQ expression combination | `LinqKit.Core` (`Expression.Invoke`) + `Linq.Expression.Optimizer` (+ transitive `FSharp.Core`) | Direct `ParameterVisitor` tree rewriting with zero `LinqKit` / `FSharp.Core` overhead |
+| Elasticsearch debug logging | Per-call client serializer / eager serialization | Single lazy static `ElasticsearchClient` serializer guarded by `_logger.IsEnabled(LogLevel.Debug)` |
 
 ## Benchmarks
 
-The repo includes `XSpecification.Benchmarks` (BenchmarkDotNet) with baseline scenarios:
+The repo includes `XSpecification.Benchmarks` (BenchmarkDotNet) covering both backends:
 
-- `LinqSmallSpec.CreateFilterExpression(filter)` — 4-property filter
-- `LinqLargeSpec.CreateFilterExpression(filter)` — wider filter with explicit handlers
-- `ElasticSmallSpec.CreateFilterQuery(filter)` / `ElasticLargeSpec.CreateFilterQuery(filter)`
+- `LinqBenchmarks.SmallFilter` / `LinqBenchmarks.LargeFilter` (`BenchLinqSmallSpec.CreateFilterExpression`)
+- `ElasticBenchmarks.SmallFilter` / `ElasticBenchmarks.LargeFilter` (`BenchElasticSmallSpec.CreateFilterQuery`)
 
 Run them locally with:
 
@@ -25,19 +26,18 @@ dotnet run --project XSpecification.Benchmarks/XSpecification.Benchmarks.csproj 
 
 ## Thread safety
 
-`FilterHandlerPipelineBase<TContext>` builds its delegate exactly once via
-`LazyThreadSafetyMode.ExecutionAndPublication`; subsequent `Execute` calls take a single field
-read. The pipeline can therefore be used safely from many threads as long as the registered
-handlers are themselves stateless or thread-safe, which is the case for the built-in handlers.
+`FilterHandlerPipelineBase<TContext>` builds its delegate chain exactly once via
+`LazyThreadSafetyMode.ExecutionAndPublication`; subsequent `Execute` calls take a single field read.
+Specifications can be used concurrently from multiple threads as long as custom registered handlers
+are stateless or thread-safe (all built-in handlers are stateless).
 
-Specifications cache compiled dispatcher delegates in a `ConcurrentDictionary` keyed by closed
-property type, so concurrent first-time use is also safe.
+`SpecificationBase` caches compiled property dispatchers in a `ConcurrentDictionary` keyed by
+model property type, and marks `_unhandledPropertiesChecked` as `volatile`, making concurrent
+first-time use safe.
 
 ## AOT / trimming
 
-The runtime path uses reflection (`MakeGenericMethod`, `Expression.Compile`) so it is not
-trimming/AOT compatible by default. The base class is annotated with `[RequiresUnreferencedCode]`
-and `[RequiresDynamicCode]` so the compiler will warn AOT consumers.
-
-For AOT-friendly setups, plug in `XSpecification.SourceGenerator`: it emits compile-time accessor
-delegates and warns about unmapped filter properties, eliminating reflection.
+The 2.0 runtime path uses reflection (`MakeGenericMethod`, `Expression.Compile`, property reflection),
+so `SpecificationBase<TModel, TFilter, TResult>` is annotated with `[RequiresUnreferencedCode]` and
+`[RequiresDynamicCode]` to surface clear warnings in trimming/AOT builds. Compile-time source
+generation and Native AOT compatibility are deferred to a future `2.1+` release.
