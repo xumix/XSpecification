@@ -40,6 +40,9 @@ public static class ServiceRegistrationExtensions
         configurator.FilterHandlers.AddLast(typeof(EnumerableFilterHandler));
         configurator.FilterHandlers.AddLast(typeof(NullableFilterHandler));
         configurator.FilterHandlers.AddLast(typeof(BoolFilterHandler));
+        configurator.FilterHandlers.AddLast(typeof(ListFilterHandler));
+        configurator.FilterHandlers.AddLast(typeof(StringFilterHandler));
+        configurator.FilterHandlers.AddLast(typeof(RangeFilterHandler));
 
         configureAction(configurator);
         configurator.Configure();

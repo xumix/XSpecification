@@ -568,6 +568,544 @@ public class ElasticBehaviorTests
         results.Distinct(StringComparer.Ordinal).Should().ContainSingle();
     }
 
+    [Test]
+    public void NullableFilterHandler_Combined_With_Range_List_And_String_ShortCircuits_IsNull_And_Preserves_IsNotNull()
+    {
+        using var provider = BuildProvider(cfg => cfg.AddSpecification<RichBehaviorSpec>());
+        var spec = provider.GetRequiredService<RichBehaviorSpec>();
+
+        // IsNull = true short-circuits RangeFilter even when Start/End are populated
+        var rangeNullBool = ParseQuery(spec.CreateFilterQuery(new RichBehaviorFilter
+        {
+            NullableIntRange = new RangeFilter<int> { Start = 1, End = 5, IsNull = true },
+        }))["bool"]!.AsObject();
+        rangeNullBool.ContainsKey("filter").Should().BeFalse();
+        rangeNullBool.ContainsKey("must").Should().BeFalse();
+        AsClauses(rangeNullBool["must_not"]).Should().ContainSingle()
+            .Which["exists"]!["field"]!.GetValue<string>().Should().Be("nullableInt");
+
+        // IsNull = true short-circuits ListFilter even when Values are populated
+        var listNullBool = ParseQuery(spec.CreateFilterQuery(new RichBehaviorFilter
+        {
+            NullableIntList = new ListFilter<int>(1, 2) { IsNull = true },
+        }))["bool"]!.AsObject();
+        listNullBool.ContainsKey("filter").Should().BeFalse();
+        listNullBool.ContainsKey("must").Should().BeFalse();
+        AsClauses(listNullBool["must_not"]).Should().ContainSingle()
+            .Which["exists"]!["field"]!.GetValue<string>().Should().Be("nullableInt");
+
+        // IsNull = true short-circuits StringFilter even when Value is populated
+        var stringNullBool = ParseQuery(spec.CreateFilterQuery(new RichBehaviorFilter
+        {
+            KeywordText = new StringFilter("abc") { Contains = true, IsNull = true },
+        }))["bool"]!.AsObject();
+        stringNullBool.ContainsKey("filter").Should().BeFalse();
+        stringNullBool.ContainsKey("must").Should().BeFalse();
+        AsClauses(stringNullBool["must_not"]).Should().ContainSingle()
+            .Which["exists"]!["field"]!.GetValue<string>().Should().Be("keywordText");
+
+        // IsNotNull = true + RangeFilter { Start = 1, End = 5 } -> BOTH exists AND range in flat bool.filter
+        var rangeNotNullBool = ParseQuery(spec.CreateFilterQuery(new RichBehaviorFilter
+        {
+            NullableIntRange = new RangeFilter<int> { Start = 1, End = 5, IsNotNull = true },
+        }))["bool"]!.AsObject();
+        rangeNotNullBool.ContainsKey("must").Should().BeFalse();
+        rangeNotNullBool.ContainsKey("must_not").Should().BeFalse();
+        var rangeFilters = AsClauses(rangeNotNullBool["filter"]);
+        rangeFilters.Should().HaveCount(2);
+        rangeFilters[0]["exists"]!["field"]!.GetValue<string>().Should().Be("nullableInt");
+        rangeFilters[1]["range"]!["nullableInt"]!["gte"]!.GetValue<int>().Should().Be(1);
+        rangeFilters[1]["range"]!["nullableInt"]!["lte"]!.GetValue<int>().Should().Be(5);
+
+        // IsNotNull = true + ListFilter { Values = null } -> ONLY exists in bool.filter (no match_none / empty terms)
+        var listNotNullEmptyBool = ParseQuery(spec.CreateFilterQuery(new RichBehaviorFilter
+        {
+            NullableIntList = new ListFilter<int> { Values = null, IsNotNull = true },
+        }))["bool"]!.AsObject();
+        listNotNullEmptyBool.ContainsKey("must").Should().BeFalse();
+        listNotNullEmptyBool.ContainsKey("must_not").Should().BeFalse();
+        AsClauses(listNotNullEmptyBool["filter"]).Should().ContainSingle()
+            .Which["exists"]!["field"]!.GetValue<string>().Should().Be("nullableInt");
+
+        // IsNotNull = true + StringFilter("abc") { Contains = true } -> BOTH exists AND wildcard in flat bool.filter
+        var stringNotNullBool = ParseQuery(spec.CreateFilterQuery(new RichBehaviorFilter
+        {
+            KeywordText = new StringFilter("abc") { Contains = true, IsNotNull = true },
+        }))["bool"]!.AsObject();
+        var stringFilters = AsClauses(stringNotNullBool["filter"]);
+        stringFilters.Should().HaveCount(2);
+        stringFilters[0]["exists"]!["field"]!.GetValue<string>().Should().Be("keywordText");
+        stringFilters[1]["wildcard"]!["keywordText"]!["value"]!.GetValue<string>().Should().Be("*abc*");
+    }
+
+    [Test]
+    public void ListFilterHandler_Handles_Values_Single_Inverted_Null_Empty_And_NullableModelProp()
+    {
+        using var provider = BuildProvider(cfg => cfg.AddSpecification<RichBehaviorSpec>());
+        var spec = provider.GetRequiredService<RichBehaviorSpec>();
+
+        // Values = [1, 2, 3] -> terms in bool.filter
+        var multiBool = ParseQuery(spec.CreateFilterQuery(new RichBehaviorFilter
+        {
+            IntList = new ListFilter<int>(1, 2, 3),
+        }))["bool"]!.AsObject();
+        multiBool.ContainsKey("must").Should().BeFalse();
+        var multiClause = AsClauses(multiBool["filter"]).Should().ContainSingle().Subject;
+        multiClause["terms"]!["intList"]!.AsArray().Select(n => n!.GetValue<int>()).Should().Equal(1, 2, 3);
+
+        // Values = [1] -> term in bool.filter
+        var singleBool = ParseQuery(spec.CreateFilterQuery(new RichBehaviorFilter
+        {
+            IntList = new ListFilter<int>(1),
+        }))["bool"]!.AsObject();
+        var singleClause = AsClauses(singleBool["filter"]).Should().ContainSingle().Subject;
+        singleClause["term"]!["intList"]!["value"]!.GetValue<int>().Should().Be(1);
+
+        // IsInverted = true on multi-item -> terms in bool.must_not (no boost)
+        var invertedBool = ParseQuery(spec.CreateFilterQuery(new RichBehaviorFilter
+        {
+            ScoredBoostedList = new ListFilter<int>(10, 20) { IsInverted = true },
+        }))["bool"]!.AsObject();
+        invertedBool.ContainsKey("filter").Should().BeFalse();
+        invertedBool.ContainsKey("must").Should().BeFalse();
+        var invertedClause = AsClauses(invertedBool["must_not"]).Should().ContainSingle().Subject;
+        invertedClause["terms"]!["scoredBoostedList"]!.AsArray().Select(n => n!.GetValue<int>()).Should().Equal(10, 20);
+        invertedClause["terms"]!.AsObject().ContainsKey("boost").Should().BeFalse();
+
+        // IsInverted = true on single-item boosted/scored field -> term in bool.must_not without boost
+        var invertedSingleBool = ParseQuery(spec.CreateFilterQuery(new RichBehaviorFilter
+        {
+            ScoredBoostedList = new ListFilter<int>(10) { IsInverted = true },
+        }))["bool"]!.AsObject();
+        var invertedSingleClause = AsClauses(invertedSingleBool["must_not"]).Should().ContainSingle().Subject;
+        invertedSingleClause["term"]!["scoredBoostedList"]!["value"]!.GetValue<int>().Should().Be(10);
+        invertedSingleClause["term"]!["scoredBoostedList"]!.AsObject().ContainsKey("boost").Should().BeFalse();
+
+        // Values == null -> match_all
+        var nullListJson = ParseQuery(spec.CreateFilterQuery(new RichBehaviorFilter
+        {
+            IntList = new ListFilter<int>(),
+        }));
+        nullListJson.ContainsKey("match_all").Should().BeTrue();
+
+        // Values = [] -> match_none in bool.filter
+        var emptyListBool = ParseQuery(spec.CreateFilterQuery(new RichBehaviorFilter
+        {
+            IntList = new ListFilter<int>(Array.Empty<int>()),
+        }))["bool"]!.AsObject();
+        AsClauses(emptyListBool["filter"]).Should().ContainSingle()
+            .Which.AsObject().ContainsKey("match_none").Should().BeTrue();
+
+        // Values = [] + IsInverted = true -> match_all alone, and no-op when combined
+        var emptyInvertedJson = ParseQuery(spec.CreateFilterQuery(new RichBehaviorFilter
+        {
+            IntList = new ListFilter<int>(Array.Empty<int>()) { IsInverted = true },
+        }));
+        emptyInvertedJson.ContainsKey("match_all").Should().BeTrue();
+
+        var emptyInvertedCombinedBool = ParseQuery(spec.CreateFilterQuery(new RichBehaviorFilter
+        {
+            Id = 5,
+            IntList = new ListFilter<int>(Array.Empty<int>()) { IsInverted = true },
+        }))["bool"]!.AsObject();
+        AsClauses(emptyInvertedCombinedBool["filter"]).Should().ContainSingle()
+            .Which["term"]!["id"]!["value"]!.GetValue<int>().Should().Be(5);
+
+        // ListFilter<int> on int? model property works cleanly
+        var nullablePropBool = ParseQuery(spec.CreateFilterQuery(new RichBehaviorFilter
+        {
+            NullableIntList = new ListFilter<int>(4, 5),
+        }))["bool"]!.AsObject();
+        AsClauses(nullablePropBool["filter"]).Should().ContainSingle()
+            .Which["terms"]!["nullableInt"]!.AsArray().Select(n => n!.GetValue<int>()).Should().Equal(4, 5);
+    }
+
+    [Test]
+    public void StringFilterHandler_Handles_Keyword_FullText_WildcardEscaping_Inverted_Empty_And_OrGroup()
+    {
+        using var provider = BuildProvider(cfg => cfg.AddSpecification<RichBehaviorSpec>());
+        var spec = provider.GetRequiredService<RichBehaviorSpec>();
+
+        // Keyword field: Equal -> term, Contains -> wildcard *val*, StartsWith -> val*, EndsWith -> *val
+        var kwEqual = AsClauses(ParseQuery(spec.CreateFilterQuery(new RichBehaviorFilter
+        {
+            KeywordText = new StringFilter("alpha"),
+        }))["bool"]!["filter"]).Should().ContainSingle().Subject;
+        kwEqual["term"]!["keywordText"]!["value"]!.GetValue<string>().Should().Be("alpha");
+
+        var kwContains = AsClauses(ParseQuery(spec.CreateFilterQuery(new RichBehaviorFilter
+        {
+            KeywordText = new StringFilter("alpha") { Contains = true },
+        }))["bool"]!["filter"]).Should().ContainSingle().Subject;
+        kwContains["wildcard"]!["keywordText"]!["value"]!.GetValue<string>().Should().Be("*alpha*");
+
+        var kwStarts = AsClauses(ParseQuery(spec.CreateFilterQuery(new RichBehaviorFilter
+        {
+            KeywordText = new StringFilter("alpha") { StartsWith = true },
+        }))["bool"]!["filter"]).Should().ContainSingle().Subject;
+        kwStarts["wildcard"]!["keywordText"]!["value"]!.GetValue<string>().Should().Be("alpha*");
+
+        var kwEnds = AsClauses(ParseQuery(spec.CreateFilterQuery(new RichBehaviorFilter
+        {
+            KeywordText = new StringFilter("alpha") { EndsWith = true },
+        }))["bool"]!["filter"]).Should().ContainSingle().Subject;
+        kwEnds["wildcard"]!["keywordText"]!["value"]!.GetValue<string>().Should().Be("*alpha");
+
+        // Wildcard escaping: \, *, ?
+        var escapedContains = AsClauses(ParseQuery(spec.CreateFilterQuery(new RichBehaviorFilter
+        {
+            KeywordText = new StringFilter(@"a*b?c\d") { Contains = true },
+        }))["bool"]!["filter"]).Should().ContainSingle().Subject;
+        escapedContains["wildcard"]!["keywordText"]!["value"]!.GetValue<string>().Should().Be(@"*a\*b\?c\\d*");
+
+        var escapedStarts = AsClauses(ParseQuery(spec.CreateFilterQuery(new RichBehaviorFilter
+        {
+            KeywordText = new StringFilter(@"a*b?c\d") { StartsWith = true },
+        }))["bool"]!["filter"]).Should().ContainSingle().Subject;
+        escapedStarts["wildcard"]!["keywordText"]!["value"]!.GetValue<string>().Should().Be(@"a\*b\?c\\d*");
+
+        var escapedEnds = AsClauses(ParseQuery(spec.CreateFilterQuery(new RichBehaviorFilter
+        {
+            KeywordText = new StringFilter(@"a*b?c\d") { EndsWith = true },
+        }))["bool"]!["filter"]).Should().ContainSingle().Subject;
+        escapedEnds["wildcard"]!["keywordText"]!["value"]!.GetValue<string>().Should().Be(@"*a\*b\?c\\d");
+
+        // Full-text field (isFullText: true, boost: 3f) combined with Id = 1 -> bool.must with boost: 3
+        var ftEqualBool = ParseQuery(spec.CreateFilterQuery(new RichBehaviorFilter
+        {
+            Id = 1,
+            Title = new StringFilter("quick fox"),
+        }))["bool"]!.AsObject();
+        AsClauses(ftEqualBool["filter"]).Should().ContainSingle();
+        var ftEqualMust = AsClauses(ftEqualBool["must"]).Should().ContainSingle().Subject;
+        ftEqualMust["match_phrase"]!["title"]!["query"]!.GetValue<string>().Should().Be("quick fox");
+        ftEqualMust["match_phrase"]!["title"]!["boost"]!.GetValue<double>().Should().BeApproximately(3.0d, 1e-6);
+
+        var ftContainsBool = ParseQuery(spec.CreateFilterQuery(new RichBehaviorFilter
+        {
+            Id = 1,
+            Title = new StringFilter("quick") { Contains = true },
+        }))["bool"]!.AsObject();
+        var ftContainsMust = AsClauses(ftContainsBool["must"]).Should().ContainSingle().Subject;
+        ftContainsMust["match"]!["title"]!["query"]!.GetValue<string>().Should().Be("quick");
+        ftContainsMust["match"]!["title"]!["boost"]!.GetValue<double>().Should().BeApproximately(3.0d, 1e-6);
+
+        var ftStartsBool = ParseQuery(spec.CreateFilterQuery(new RichBehaviorFilter
+        {
+            Id = 1,
+            Title = new StringFilter("qui") { StartsWith = true },
+        }))["bool"]!.AsObject();
+        var ftStartsMust = AsClauses(ftStartsBool["must"]).Should().ContainSingle().Subject;
+        ftStartsMust["wildcard"]!["title"]!["value"]!.GetValue<string>().Should().Be("qui*");
+        ftStartsMust["wildcard"]!["title"]!["boost"]!.GetValue<double>().Should().BeApproximately(3.0d, 1e-6);
+
+        var ftEndsBool = ParseQuery(spec.CreateFilterQuery(new RichBehaviorFilter
+        {
+            Id = 1,
+            Title = new StringFilter("ick") { EndsWith = true },
+        }))["bool"]!.AsObject();
+        var ftEndsMust = AsClauses(ftEndsBool["must"]).Should().ContainSingle().Subject;
+        ftEndsMust["wildcard"]!["title"]!["value"]!.GetValue<string>().Should().Be("*ick");
+        ftEndsMust["wildcard"]!["title"]!["boost"]!.GetValue<double>().Should().BeApproximately(3.0d, 1e-6);
+
+        // IsInverted = true -> bool.must_not (no boost even on boosted full-text field)
+        var kwInvertedBool = ParseQuery(spec.CreateFilterQuery(new RichBehaviorFilter
+        {
+            KeywordText = new StringFilter("alpha") { Contains = true, IsInverted = true },
+        }))["bool"]!.AsObject();
+        kwInvertedBool.ContainsKey("filter").Should().BeFalse();
+        kwInvertedBool.ContainsKey("must").Should().BeFalse();
+        AsClauses(kwInvertedBool["must_not"]).Should().ContainSingle()
+            .Which["wildcard"]!["keywordText"]!["value"]!.GetValue<string>().Should().Be("*alpha*");
+
+        var ftInvertedBool = ParseQuery(spec.CreateFilterQuery(new RichBehaviorFilter
+        {
+            Title = new StringFilter("quick") { Contains = true, IsInverted = true },
+        }))["bool"]!.AsObject();
+        ftInvertedBool.ContainsKey("must").Should().BeFalse();
+        var ftInvertedMustNot = AsClauses(ftInvertedBool["must_not"]).Should().ContainSingle().Subject;
+        ftInvertedMustNot["match"]!["title"]!["query"]!.GetValue<string>().Should().Be("quick");
+        ftInvertedMustNot["match"]!["title"]!.AsObject().ContainsKey("boost").Should().BeFalse();
+
+        // Empty / null StringFilter -> match_all
+        ParseQuery(spec.CreateFilterQuery(new RichBehaviorFilter
+        {
+            KeywordText = new StringFilter(string.Empty),
+        })).ContainsKey("match_all").Should().BeTrue();
+        ParseQuery(spec.CreateFilterQuery(new RichBehaviorFilter
+        {
+            KeywordText = new StringFilter(),
+        })).ContainsKey("match_all").Should().BeTrue();
+
+        // OrGroup<StringFilter, string> with Title (isFullText: true, boost: 3f) + Code (keyword)
+        var orGroupBool = ParseQuery(spec.CreateFilterQuery(new RichBehaviorFilter
+        {
+            Id = 1,
+            TitleOrCode = new StringFilter("search"),
+        }))["bool"]!.AsObject();
+        AsClauses(orGroupBool["filter"]).Should().ContainSingle()
+            .Which["term"]!["id"]!["value"]!.GetValue<int>().Should().Be(1);
+        var orMust = AsClauses(orGroupBool["must"]).Should().ContainSingle().Subject;
+        var orShouldBool = orMust["bool"]!.AsObject();
+        orShouldBool["minimum_should_match"]!.GetValue<int>().Should().Be(1);
+        var orBranches = AsClauses(orShouldBool["should"]);
+        orBranches.Should().HaveCount(2);
+        orBranches[0]["match_phrase"]!["title"]!["query"]!.GetValue<string>().Should().Be("search");
+        orBranches[0]["match_phrase"]!["title"]!["boost"]!.GetValue<double>().Should().BeApproximately(3.0d, 1e-6);
+        orBranches[1]["term"]!["code"]!["value"]!.GetValue<string>().Should().Be("search");
+        orBranches[1]["term"]!["code"]!.AsObject().ContainsKey("boost").Should().BeFalse();
+    }
+
+    [Test]
+    public void RangeFilterHandler_Handles_Numeric_InvariantCulture_Dates_Exclusive_UseStartAsEquals_And_Nullable()
+    {
+        var previousCulture = CultureInfo.CurrentCulture;
+        var previousUiCulture = CultureInfo.CurrentUICulture;
+
+        try
+        {
+            var ruCulture = new CultureInfo("ru-RU");
+            CultureInfo.CurrentCulture = ruCulture;
+            CultureInfo.CurrentUICulture = ruCulture;
+
+            using var provider = BuildProvider(cfg => cfg.AddSpecification<RichBehaviorSpec>());
+            var spec = provider.GetRequiredService<RichBehaviorSpec>();
+
+            // int inclusive
+            var intInc = AsClauses(ParseQuery(spec.CreateFilterQuery(new RichBehaviorFilter
+            {
+                IntRange = new RangeFilter<int> { Start = 1, End = 10 },
+            }))["bool"]!["filter"]).Should().ContainSingle().Subject["range"]!["intRange"]!.AsObject();
+            intInc["gte"]!.GetValue<int>().Should().Be(1);
+            intInc["lte"]!.GetValue<int>().Should().Be(10);
+
+            // int exclusive
+            var intExc = AsClauses(ParseQuery(spec.CreateFilterQuery(new RichBehaviorFilter
+            {
+                IntRange = new RangeFilter<int> { Start = 1, End = 10, IsExclusive = true },
+            }))["bool"]!["filter"]).Should().ContainSingle().Subject["range"]!["intRange"]!.AsObject();
+            intExc["gt"]!.GetValue<int>().Should().Be(1);
+            intExc["lt"]!.GetValue<int>().Should().Be(10);
+            intExc.ContainsKey("gte").Should().BeFalse();
+            intExc.ContainsKey("lte").Should().BeFalse();
+
+            // decimal inclusive & exclusive under ru-RU
+            var decInc = AsClauses(ParseQuery(spec.CreateFilterQuery(new RichBehaviorFilter
+            {
+                DecimalRange = new RangeFilter<decimal> { Start = 12.34m, End = 56.78m },
+            }))["bool"]!["filter"]).Should().ContainSingle().Subject["range"]!["decimalRange"]!.AsObject();
+            decInc["gte"]!.GetValue<double>().Should().BeApproximately(12.34d, 1e-6);
+            decInc["lte"]!.GetValue<double>().Should().BeApproximately(56.78d, 1e-6);
+
+            var decExc = AsClauses(ParseQuery(spec.CreateFilterQuery(new RichBehaviorFilter
+            {
+                DecimalRange = new RangeFilter<decimal> { Start = 12.34m, End = 56.78m, IsExclusive = true },
+            }))["bool"]!["filter"]).Should().ContainSingle().Subject["range"]!["decimalRange"]!.AsObject();
+            decExc["gt"]!.GetValue<double>().Should().BeApproximately(12.34d, 1e-6);
+            decExc["lt"]!.GetValue<double>().Should().BeApproximately(56.78d, 1e-6);
+
+            // Start-only and End-only
+            var startOnly = AsClauses(ParseQuery(spec.CreateFilterQuery(new RichBehaviorFilter
+            {
+                IntRange = new RangeFilter<int> { Start = 5 },
+            }))["bool"]!["filter"]).Should().ContainSingle().Subject["range"]!["intRange"]!.AsObject();
+            startOnly["gte"]!.GetValue<int>().Should().Be(5);
+            startOnly.ContainsKey("lte").Should().BeFalse();
+
+            var endOnly = AsClauses(ParseQuery(spec.CreateFilterQuery(new RichBehaviorFilter
+            {
+                IntRange = new RangeFilter<int> { End = 25 },
+            }))["bool"]!["filter"]).Should().ContainSingle().Subject["range"]!["intRange"]!.AsObject();
+            endOnly["lte"]!.GetValue<int>().Should().Be(25);
+            endOnly.ContainsKey("gte").Should().BeFalse();
+
+            // UseStartAsEquals = true -> term
+            var startAsEquals = AsClauses(ParseQuery(spec.CreateFilterQuery(new RichBehaviorFilter
+            {
+                IntRange = new RangeFilter<int> { Start = 4, End = 6, UseStartAsEquals = true },
+            }))["bool"]!["filter"]).Should().ContainSingle().Subject;
+            startAsEquals["term"]!["intRange"]!["value"]!.GetValue<int>().Should().Be(4);
+
+            // UseStartAsEquals = true with Start = null, End = 5 -> lte: 5 (no crash)
+            var startAsEqualsNullStart = AsClauses(ParseQuery(spec.CreateFilterQuery(new RichBehaviorFilter
+            {
+                IntRange = new RangeFilter<int> { Start = null, End = 5, UseStartAsEquals = true },
+            }))["bool"]!["filter"]).Should().ContainSingle().Subject["range"]!["intRange"]!.AsObject();
+            startAsEqualsNullStart["lte"]!.GetValue<int>().Should().Be(5);
+            startAsEqualsNullStart.ContainsKey("gte").Should().BeFalse();
+
+            // Empty range -> match_all
+            ParseQuery(spec.CreateFilterQuery(new RichBehaviorFilter
+            {
+                IntRange = new RangeFilter<int>(),
+            })).ContainsKey("match_all").Should().BeTrue();
+            ParseQuery(spec.CreateFilterQuery(new RichBehaviorFilter
+            {
+                IntRange = new RangeFilter<int> { UseStartAsEquals = true },
+            })).ContainsKey("match_all").Should().BeTrue();
+
+            // Dates: DateTime (inclusive & exclusive)
+            var dtStart = new DateTime(2024, 5, 1, 8, 30, 0, DateTimeKind.Utc);
+            var dtEnd = new DateTime(2024, 5, 31, 23, 59, 59, DateTimeKind.Utc);
+            var dtRange = AsClauses(ParseQuery(spec.CreateFilterQuery(new RichBehaviorFilter
+            {
+                DateTimeRange = new RangeFilter<DateTime> { Start = dtStart, End = dtEnd },
+            }))["bool"]!["filter"]).Should().ContainSingle().Subject["range"]!["dateTimeRange"]!.AsObject();
+            DateTime.Parse(dtRange["gte"]!.GetValue<string>(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind)
+                .Should().Be(dtStart);
+            DateTime.Parse(dtRange["lte"]!.GetValue<string>(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind)
+                .Should().Be(dtEnd);
+
+            var dtRangeExc = AsClauses(ParseQuery(spec.CreateFilterQuery(new RichBehaviorFilter
+            {
+                DateTimeRange = new RangeFilter<DateTime> { Start = dtStart, End = dtEnd, IsExclusive = true },
+            }))["bool"]!["filter"]).Should().ContainSingle().Subject["range"]!["dateTimeRange"]!.AsObject();
+            DateTime.Parse(dtRangeExc["gt"]!.GetValue<string>(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind)
+                .Should().Be(dtStart);
+            DateTime.Parse(dtRangeExc["lt"]!.GetValue<string>(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind)
+                .Should().Be(dtEnd);
+
+            // Dates: DateTimeOffset preserves offset, IsExclusive -> gt/lt
+            var dtoStart = new DateTimeOffset(2024, 5, 6, 7, 8, 9, TimeSpan.FromHours(3));
+            var dtoEnd = new DateTimeOffset(2024, 5, 10, 11, 12, 13, TimeSpan.FromHours(3));
+            var dtoRangeExc = AsClauses(ParseQuery(spec.CreateFilterQuery(new RichBehaviorFilter
+            {
+                DateTimeOffsetRange = new RangeFilter<DateTimeOffset>
+                {
+                    Start = dtoStart,
+                    End = dtoEnd,
+                    IsExclusive = true,
+                },
+            }))["bool"]!["filter"]).Should().ContainSingle().Subject["range"]!["dateTimeOffsetRange"]!.AsObject();
+            dtoRangeExc["gt"]!.GetValue<string>().Should().Be("2024-05-06T07:08:09.0000000+03:00");
+            dtoRangeExc["lt"]!.GetValue<string>().Should().Be("2024-05-10T11:12:13.0000000+03:00");
+
+            // Dates: DateOnly ("yyyy-MM-dd")
+            var dateOnlyRange = AsClauses(ParseQuery(spec.CreateFilterQuery(new RichBehaviorFilter
+            {
+                DateOnlyRange = new RangeFilter<DateOnly>
+                {
+                    Start = new DateOnly(2024, 5, 1),
+                    End = new DateOnly(2024, 5, 31),
+                },
+            }))["bool"]!["filter"]).Should().ContainSingle().Subject["range"]!["dateOnlyRange"]!.AsObject();
+            dateOnlyRange["gte"]!.GetValue<string>().Should().Be("2024-05-01");
+            dateOnlyRange["lte"]!.GetValue<string>().Should().Be("2024-05-31");
+
+            // RangeFilter<int> on int? model property
+            var nullableRange = AsClauses(ParseQuery(spec.CreateFilterQuery(new RichBehaviorFilter
+            {
+                NullableIntRange = new RangeFilter<int> { Start = 2, End = 10 },
+            }))["bool"]!["filter"]).Should().ContainSingle().Subject["range"]!["nullableInt"]!.AsObject();
+            nullableRange["gte"]!.GetValue<int>().Should().Be(2);
+            nullableRange["lte"]!.GetValue<int>().Should().Be(10);
+
+            // Scored/boosted range -> bool.must with boost
+            var scoredRangeBool = ParseQuery(spec.CreateFilterQuery(new RichBehaviorFilter
+            {
+                Id = 1,
+                ScoredRange = new RangeFilter<int> { Start = 10, End = 20 },
+            }))["bool"]!.AsObject();
+            var scoredMust = AsClauses(scoredRangeBool["must"]).Should().ContainSingle().Subject;
+            scoredMust["range"]!["scoredRange"]!["gte"]!.GetValue<int>().Should().Be(10);
+            scoredMust["range"]!["scoredRange"]!["lte"]!.GetValue<int>().Should().Be(20);
+            scoredMust["range"]!["scoredRange"]!["boost"]!.GetValue<double>().Should().BeApproximately(2.5d, 1e-6);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = previousCulture;
+            CultureInfo.CurrentUICulture = previousUiCulture;
+        }
+    }
+
+    [Test]
+    public void DebugLog_Guard_Skips_Serialization_And_Log_When_Debug_Disabled_For_All_Seven_Handlers()
+    {
+        var spyDisabled = new SpyLoggerFactory(debugEnabled: false);
+        var disabledServices = new ServiceCollection();
+        disabledServices.AddSingleton<ILoggerFactory>(spyDisabled);
+        disabledServices.AddLogging();
+        disabledServices.AddElasticSpecification(cfg => cfg.AddSpecification<RichBehaviorSpec>());
+
+        using var disabledProvider = disabledServices.BuildServiceProvider();
+        var disabledSpec = disabledProvider.GetRequiredService<RichBehaviorSpec>();
+
+        var richFilter = new RichBehaviorFilter
+        {
+            Id = 1,
+            IdArray = [2, 3],
+            BoolCheck = new BoolFilter { IsNull = true },
+            SecondaryBoolCheck = new BoolFilter { Value = true },
+            IntList = new ListFilter<int>(4, 5),
+            KeywordText = new StringFilter("alpha") { Contains = true },
+            IntRange = new RangeFilter<int> { Start = 10, End = 20 },
+        };
+
+        _ = disabledSpec.CreateFilterQuery(richFilter);
+
+        spyDisabled.LogCalls.Should().BeEmpty("LogLevel.Debug is disabled so no handler may invoke Log");
+        spyDisabled.DebugChecks.Should().BeGreaterThanOrEqualTo(7);
+
+        var spyEnabled = new SpyLoggerFactory(debugEnabled: true);
+        var enabledServices = new ServiceCollection();
+        enabledServices.AddSingleton<ILoggerFactory>(spyEnabled);
+        enabledServices.AddLogging(b => b.SetMinimumLevel(LogLevel.Debug));
+        enabledServices.AddElasticSpecification(cfg => cfg.AddSpecification<RichBehaviorSpec>());
+
+        using var enabledProvider = enabledServices.BuildServiceProvider();
+        var enabledSpec = enabledProvider.GetRequiredService<RichBehaviorSpec>();
+
+        _ = enabledSpec.CreateFilterQuery(richFilter);
+
+        spyEnabled.LogCalls.Should().HaveCountGreaterThanOrEqualTo(7);
+    }
+
+    [Test]
+    public void Concurrent_FirstTime_CreateFilterQuery_AllSevenHandlers_Across_32_Threads_Produces_Identical_Json()
+    {
+        using var provider = BuildProvider(cfg => cfg.AddSpecification<RichBehaviorSpec>());
+        var spec = provider.GetRequiredService<RichBehaviorSpec>();
+
+        var filter = new RichBehaviorFilter
+        {
+            Id = 7,
+            IdArray = [10, 20],
+            BoolCheck = new BoolFilter { IsNull = true },
+            SecondaryBoolCheck = new BoolFilter { Value = true, IsNotNull = true },
+            IntList = new ListFilter<int>(1, 2, 3),
+            KeywordText = new StringFilter("abc*?") { Contains = true },
+            Title = new StringFilter("hello world"),
+            IntRange = new RangeFilter<int> { Start = 1, End = 100, IsExclusive = true },
+            DateOnlyRange = new RangeFilter<DateOnly>
+            {
+                Start = new DateOnly(2024, 1, 1),
+                End = new DateOnly(2024, 12, 31),
+            },
+            TitleOrCode = new StringFilter("match"),
+        };
+
+        const int threadCount = 32;
+        using var barrier = new Barrier(threadCount);
+        var exceptions = new ConcurrentBag<Exception>();
+        var results = new string[threadCount];
+
+        Parallel.For(0, threadCount, index =>
+        {
+            try
+            {
+                barrier.SignalAndWait();
+                results[index] = spec.CreateFilterQuery(filter).ToPrettyString();
+            }
+            catch (Exception ex)
+            {
+                exceptions.Add(ex);
+            }
+        });
+
+        exceptions.Should().BeEmpty();
+        results.Distinct(StringComparer.Ordinal).Should().ContainSingle();
+    }
+
     private static ServiceProvider BuildProvider(
         Action<Core.Pipeline.IRegistrationConfigurator<ElasticFilterHandlerCollection>> configureSpec,
         Action<ElasticSpecificationConfiguration>? configureOptions = null)
@@ -1011,6 +1549,95 @@ public class ElasticBehaviorTests
             {
                 _owner.LogCalls.Add(formatter(state, exception));
             }
+        }
+    }
+
+    public sealed class RichBehaviorModel
+    {
+        public int Id { get; set; }
+
+        public bool? BoolCheck { get; set; }
+
+        public bool? SecondaryBoolCheck { get; set; }
+
+        public int IntList { get; set; }
+
+        public int ScoredBoostedList { get; set; }
+
+        public int? NullableInt { get; set; }
+
+        public string KeywordText { get; set; } = string.Empty;
+
+        public string Title { get; set; } = string.Empty;
+
+        public string Code { get; set; } = string.Empty;
+
+        public int IntRange { get; set; }
+
+        public decimal DecimalRange { get; set; }
+
+        public DateTime DateTimeRange { get; set; }
+
+        public DateTimeOffset DateTimeOffsetRange { get; set; }
+
+        public DateOnly DateOnlyRange { get; set; }
+
+        public int ScoredRange { get; set; }
+    }
+
+    public sealed class RichBehaviorFilter
+    {
+        public int? Id { get; set; }
+
+        public int[]? IdArray { get; set; }
+
+        public BoolFilter? BoolCheck { get; set; }
+
+        public BoolFilter? SecondaryBoolCheck { get; set; }
+
+        public ListFilter<int>? IntList { get; set; }
+
+        public ListFilter<int>? ScoredBoostedList { get; set; }
+
+        public ListFilter<int>? NullableIntList { get; set; }
+
+        public StringFilter? KeywordText { get; set; }
+
+        public StringFilter? Title { get; set; }
+
+        public StringFilter? TitleOrCode { get; set; }
+
+        public RangeFilter<int>? IntRange { get; set; }
+
+        public RangeFilter<int>? NullableIntRange { get; set; }
+
+        public RangeFilter<decimal>? DecimalRange { get; set; }
+
+        public RangeFilter<DateTime>? DateTimeRange { get; set; }
+
+        public RangeFilter<DateTimeOffset>? DateTimeOffsetRange { get; set; }
+
+        public RangeFilter<DateOnly>? DateOnlyRange { get; set; }
+
+        public RangeFilter<int>? ScoredRange { get; set; }
+    }
+
+    public sealed class RichBehaviorSpec : SpecificationBase<RichBehaviorModel, RichBehaviorFilter>
+    {
+        public RichBehaviorSpec(
+            ILogger<RichBehaviorSpec> logger,
+            ElasticSpecificationConfiguration configuration,
+            IFilterHandlerPipeline handlerPipeline)
+            : base(logger, configuration, handlerPipeline)
+        {
+            ConfigureField(m => m.Title, isFullText: true, boost: 3f);
+            ConfigureField(m => m.ScoredBoostedList, boost: 4f, disableScoring: false);
+            ConfigureField(m => m.ScoredRange, boost: 2.5f, disableScoring: false);
+
+            HandleField(f => f.IdArray, m => m.Id);
+            HandleField(f => f.NullableIntList, m => m.NullableInt);
+            HandleField(f => f.NullableIntRange, m => m.NullableInt);
+            OrGroup(f => f.TitleOrCode, m => m.Title, m => m.Code);
         }
     }
 }

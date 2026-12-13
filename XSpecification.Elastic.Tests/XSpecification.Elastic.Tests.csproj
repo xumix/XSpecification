@@ -29,6 +29,7 @@
 
     <ItemGroup>
         <ProjectReference Include="..\XSpecification.Elasticsearch\XSpecification.Elasticsearch.csproj" />
+        <ProjectReference Include="..\XSpecification.Linq\XSpecification.Linq.csproj" />
     </ItemGroup>
 
 </Project>
