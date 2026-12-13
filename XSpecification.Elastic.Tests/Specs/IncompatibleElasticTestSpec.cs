@@ -1,17 +1,17 @@
-﻿#nullable disable
-
 using Microsoft.Extensions.Logging;
 
-using XSpecification.Core;
 using XSpecification.Elasticsearch;
 using XSpecification.Elasticsearch.Pipeline;
 
 namespace XSpecification.Elastic.Tests.Specs;
 
-public class IncompatibleLinqTestSpec : SpecificationBase<ElasticTestModel, IncompatibleElasticTestFilter>
+public class IncompatibleElasticTestSpec : SpecificationBase<ElasticTestModel, IncompatibleElasticTestFilter>
 {
     /// <inheritdoc />
-    public IncompatibleLinqTestSpec(ILogger<IncompatibleLinqTestSpec> logger, SpecificationConfiguration configuration, IFilterHandlerPipeline handlerPipeline)
+    public IncompatibleElasticTestSpec(
+        ILogger<IncompatibleElasticTestSpec> logger,
+        ElasticSpecificationConfiguration configuration,
+        IFilterHandlerPipeline handlerPipeline)
         : base(logger, configuration, handlerPipeline)
     {
         HandleField(f => f.Explicit, m => m.UnmatchingProperty);

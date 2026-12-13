@@ -14,12 +14,7 @@
     <PackageVersion Include="Microsoft.Extensions.Options.ConfigurationExtensions" Version="10.0.16" />
     <PackageVersion Include="System.Text.Json" Version="10.0.16" />
   </ItemGroup>
-  <ItemGroup Label="Elasticsearch (NEST 7.x)">
-    <PackageVersion Include="Elasticsearch.Net" Version="7.17.5" />
-    <PackageVersion Include="NEST" Version="7.17.5" />
-    <PackageVersion Include="Newtonsoft.Json" Version="13.0.4" />
-  </ItemGroup>
-  <ItemGroup Label="Elasticsearch (Elastic.Clients.Elasticsearch 8.x)">
+  <ItemGroup Label="Elasticsearch">
     <PackageVersion Include="Elastic.Clients.Elasticsearch" Version="9.6.1" />
   </ItemGroup>
   <ItemGroup Label="Build / analysis tooling">

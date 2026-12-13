@@ -1,7 +1,6 @@
 using Microsoft.Extensions.Logging;
 
 using XSpecification.Benchmarks.Models;
-using XSpecification.Core;
 using XSpecification.Elasticsearch;
 using XSpecification.Elasticsearch.Pipeline;
 
@@ -11,7 +10,7 @@ public class BenchElasticSmallSpec : SpecificationBase<BenchModel, BenchSmallFil
 {
     public BenchElasticSmallSpec(
         ILogger<BenchElasticSmallSpec> logger,
-        SpecificationConfiguration configuration,
+        ElasticSpecificationConfiguration configuration,
         IFilterHandlerPipeline handlerPipeline)
         : base(logger, configuration, handlerPipeline)
     {
@@ -22,7 +21,7 @@ public class BenchElasticLargeSpec : SpecificationBase<BenchModel, BenchLargeFil
 {
     public BenchElasticLargeSpec(
         ILogger<BenchElasticLargeSpec> logger,
-        SpecificationConfiguration configuration,
+        ElasticSpecificationConfiguration configuration,
         IFilterHandlerPipeline handlerPipeline)
         : base(logger, configuration, handlerPipeline)
     {

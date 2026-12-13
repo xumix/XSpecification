@@ -1,13 +1,11 @@
-﻿using System.Linq.Expressions;
+﻿using System.Collections;
+
+using Elastic.Clients.Elasticsearch.QueryDsl;
 
 using Microsoft.Extensions.Logging;
 
-using Nest;
-
 using XSpecification.Core;
 using XSpecification.Elasticsearch.Pipeline;
-
-using LogLevel = Microsoft.Extensions.Logging.LogLevel;
 
 namespace XSpecification.Elasticsearch.Handlers;
 
@@ -26,32 +24,35 @@ public partial class ConstantFilterHandler : IFilterHandler
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(next);
 
-        var ret = GetQuery(context);
-        context.QueryContainer = context.QueryContainer && ret;
+        var query = BuildQuery(context);
+        if (_logger.IsEnabled(LogLevel.Debug))
+        {
+            LogCreatedConstantQuery(query.ToPrettyString());
+        }
 
-        LogCreatedConstantExpressionQuery(ret.ToPrettyString());
-
+        context.AddQuery(query);
         next(context);
     }
 
+    /// <inheritdoc />
     public virtual bool CanHandle(QueryContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
-        return context.FilterPropertyValue is not IFilter;
+        return context.FilterPropertyValue is not null and not IFilter
+            && (context.FilterPropertyValue is string || context.FilterPropertyValue is not IEnumerable);
     }
 
-    protected internal static QueryContainer GetQuery(QueryContext context)
+    protected internal static Query BuildQuery(QueryContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
-        QueryBase query = new TermQuery { Field = context.IndexFieldName, Value = context.FilterPropertyValue };
-        if (context.DisableScoring)
-        {
-            query = +query;
-        }
 
-        return query;
+        var boost = context.DisableScoring ? null : context.Boost;
+        return new TermQuery(context.IndexFieldName, FieldValueConverter.Convert(context.FilterPropertyValue))
+        {
+            Boost = boost,
+        };
     }
 
-    [LoggerMessage(LogLevel.Debug, "Created Constant expression: {Query}")]
-    partial void LogCreatedConstantExpressionQuery(string query);
+    [LoggerMessage(LogLevel.Debug, "Created Constant query: {Query}")]
+    partial void LogCreatedConstantQuery(string query);
 }

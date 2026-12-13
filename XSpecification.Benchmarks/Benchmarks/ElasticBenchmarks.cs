@@ -1,5 +1,7 @@
 using BenchmarkDotNet.Attributes;
 
+using Elastic.Clients.Elasticsearch.QueryDsl;
+
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -65,8 +67,8 @@ public class ElasticBenchmarks
     public void Cleanup() => _provider.Dispose();
 
     [Benchmark]
-    public object SmallFilter() => _smallSpec.CreateFilterQuery(_smallFilter);
+    public Query SmallFilter() => _smallSpec.CreateFilterQuery(_smallFilter);
 
     [Benchmark]
-    public object LargeFilter() => _largeSpec.CreateFilterQuery(_largeFilter);
+    public Query LargeFilter() => _largeSpec.CreateFilterQuery(_largeFilter);
 }

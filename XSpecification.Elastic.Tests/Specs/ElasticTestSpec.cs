@@ -1,21 +1,23 @@
-﻿#nullable disable
-
 using System;
+using System.Globalization;
+
+using Elastic.Clients.Elasticsearch;
+using Elastic.Clients.Elasticsearch.QueryDsl;
 
 using Microsoft.Extensions.Logging;
 
-using Nest;
-
-using XSpecification.Core;
 using XSpecification.Elasticsearch;
 using XSpecification.Elasticsearch.Pipeline;
 
 namespace XSpecification.Elastic.Tests.Specs;
 
-public class LinqTestSpec : SpecificationBase<ElasticTestModel, ElasticTestFilter>
+public class ElasticTestSpec : SpecificationBase<ElasticTestModel, ElasticTestFilter>
 {
     /// <inheritdoc />
-    public LinqTestSpec(ILogger<LinqTestSpec> logger, SpecificationConfiguration configuration, IFilterHandlerPipeline handlerPipeline)
+    public ElasticTestSpec(
+        ILogger<ElasticTestSpec> logger,
+        ElasticSpecificationConfiguration configuration,
+        IFilterHandlerPipeline handlerPipeline)
         : base(logger, configuration, handlerPipeline)
     {
         IgnoreField(f => f.Ignored);
@@ -29,17 +31,10 @@ public class LinqTestSpec : SpecificationBase<ElasticTestModel, ElasticTestFilte
 
             if (!filter.Conditional && filter.Id == 312)
             {
-                var q1 = new TermQuery
-                {
-                    Field = GetIndexFieldName(f => f.Date),
-                    Value = DateTime.Today
-                };
-
-                var q2 = new TermQuery
-                {
-                    Field = GetIndexFieldName(f => f.UnmatchingProperty),
-                    Value = 123
-                };
+                Query q1 = new TermQuery(
+                    GetIndexFieldName(f => f.Date),
+                    FieldValue.String(DateTime.Today.ToString("O", CultureInfo.InvariantCulture)));
+                Query q2 = new TermQuery(GetIndexFieldName(f => f.UnmatchingProperty), FieldValue.Long(123));
                 return q1 && q2;
             }
 
@@ -52,7 +47,7 @@ public class LinqTestSpec : SpecificationBase<ElasticTestModel, ElasticTestFilte
 
             if (ne != null && le != null)
             {
-                return ne || le;
+                return CombineOr([ne, le]);
             }
 
             return ne ?? le;

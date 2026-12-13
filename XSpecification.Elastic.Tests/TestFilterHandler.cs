@@ -1,6 +1,4 @@
-﻿#nullable disable
-
-using System;
+﻿using System;
 
 using XSpecification.Core;
 using XSpecification.Elasticsearch.Handlers;
@@ -16,6 +14,7 @@ public class TestFilterHandler : IFilterHandler
         next(context);
     }
 
+    /// <inheritdoc />
     public virtual bool CanHandle(QueryContext context)
     {
         return context.FilterPropertyValue is not IFilter;

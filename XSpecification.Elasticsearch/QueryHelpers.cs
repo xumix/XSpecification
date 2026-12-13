@@ -1,53 +1,77 @@
 ﻿using System.Linq.Expressions;
+using System.Reflection;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 
-using Elasticsearch.Net;
-
-using Nest;
-
-using Newtonsoft.Json.Serialization;
+using Elastic.Clients.Elasticsearch;
+using Elastic.Clients.Elasticsearch.QueryDsl;
+using Elastic.Transport.Extensions;
 
 namespace XSpecification.Elasticsearch;
 
 public static class QueryHelpers
 {
-    public static string GetPropertyPath<T, TProp>(Expression<Func<T, TProp>> indexPath, NamingStrategy namingStrategy)
+    private static readonly Lazy<ElasticsearchClient> SerializerClient = new(
+        static () => new ElasticsearchClient(new ElasticsearchClientSettings(new Uri("http://localhost:9200"))),
+        LazyThreadSafetyMode.ExecutionAndPublication);
+
+    /// <summary>
+    /// Resolves a dotted Elasticsearch field path from a property expression, honoring
+    /// <see cref="JsonPropertyNameAttribute"/> on each member and falling back to
+    /// <paramref name="namingPolicy"/> (or the raw CLR member name when <see langword="null"/>).
+    /// </summary>
+    public static string GetPropertyPath<T, TProp>(
+        Expression<Func<T, TProp>> indexPath,
+        JsonNamingPolicy? namingPolicy = null)
     {
+        ArgumentNullException.ThrowIfNull(indexPath);
+
         try
         {
-            var paths = indexPath.GetPropertyPathParts()!.Select(p => namingStrategy.GetPropertyName(p, false));
-            var propName = string.Join(".", paths);
-            return propName;
+            var members = indexPath.GetPropertyExpressionPath();
+            if (members is null || members.Length == 0)
+            {
+                throw new InvalidOperationException($"No member path found in expression '{indexPath}'.");
+            }
+
+            var segments = members.Select(memberExpression =>
+            {
+                var jsonPropertyName = memberExpression.Member.GetCustomAttribute<JsonPropertyNameAttribute>();
+                if (jsonPropertyName is not null)
+                {
+                    return jsonPropertyName.Name;
+                }
+
+                var rawName = memberExpression.Member.Name;
+                return namingPolicy?.ConvertName(rawName) ?? rawName;
+            });
+
+            return string.Join(".", segments);
         }
         catch (Exception e)
         {
-            throw new InvalidOperationException($"Unable get index property name from indexPath: {indexPath}", e);
+            throw new InvalidOperationException($"Unable to get index property name from indexPath: {indexPath}", e);
         }
     }
 
     public static string[]? GetPropertyPathParts<T, TResult>(this Expression<Func<T, TResult>>? selector)
     {
-        return selector?.GetPropertyExpressionPath()?.Select(s => s.Member.Name).ToArray();
+        return selector?.GetPropertyExpressionPath()?.Select(static s => s.Member.Name).ToArray();
     }
 
     public static MemberExpression[]? GetPropertyExpressionPath(this Expression? selector)
     {
-        return selector == null
-            ? (MemberExpression[]?)null
+        return selector is null
+            ? null
             : new ExpressionMemberVisitor(selector).Expressions.ToArray();
     }
 
     /// <summary>
-    /// Prints query into string.
+    /// Serializes an Elasticsearch <see cref="Query"/> into its JSON DSL string representation.
     /// </summary>
-    /// <param name="self">The self.</param>
-    /// <returns>The value.</returns>
-    public static string ToPrettyString(this QueryContainer self)
+    public static string ToPrettyString(this Query self)
     {
-        using (var settings = new ConnectionSettings())
-        {
-            settings.EnableDebugMode();
-            var client = new ElasticClient(settings);
-            return client.RequestResponseSerializer.SerializeToString(self);
-        }
+        ArgumentNullException.ThrowIfNull(self);
+        return SerializerClient.Value.RequestResponseSerializer.SerializeToString(self);
     }
 }

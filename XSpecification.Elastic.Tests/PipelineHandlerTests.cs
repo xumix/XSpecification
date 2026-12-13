@@ -1,6 +1,8 @@
-#nullable disable
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
 
 using FluentAssertions;
 
@@ -74,13 +76,57 @@ public class PipelineHandlerTests
 
         traceFilter.Trace.Should().Equal("ShortCircuit");
     }
+
+    [Test]
+    public void Pipeline_Is_Thread_Safe_During_Concurrent_First_Use()
+    {
+        CountingHandler.Reset();
+
+        using var provider = BuildProvider(cfg =>
+        {
+            cfg.FilterHandlers.AddFirst(typeof(CountingHandler));
+        });
+
+        var pipeline = provider.GetRequiredService<IFilterHandlerPipeline>();
+
+        const int parallelism = 32;
+        const int iterationsPerThread = 50;
+
+        var exceptions = new ConcurrentBag<Exception>();
+
+        Parallel.For(0, parallelism, _ =>
+        {
+            try
+            {
+                for (var i = 0; i < iterationsPerThread; i++)
+                {
+                    var traceFilter = new TraceFilter();
+                    var ctx = new QueryContext
+                    {
+                        IndexFieldName = "trace",
+                        FilterProperty = typeof(ElasticPipelineOrderFilter).GetProperty(nameof(ElasticPipelineOrderFilter.Trace)),
+                        FilterPropertyValue = traceFilter,
+                        ModelProperty = typeof(ElasticPipelineOrderModel).GetProperty(nameof(ElasticPipelineOrderModel.Trace)),
+                    };
+                    pipeline.Execute(ctx);
+                }
+            }
+            catch (Exception ex)
+            {
+                exceptions.Add(ex);
+            }
+        });
+
+        exceptions.Should().BeEmpty();
+        CountingHandler.HandlerInstanceCount.Should().Be(1, "handler must be a singleton resolved exactly once");
+    }
 }
 
 public class ElasticPipelineOrderSpec : SpecificationBase<ElasticPipelineOrderModel, ElasticPipelineOrderFilter>
 {
     public ElasticPipelineOrderSpec(
         ILogger<ElasticPipelineOrderSpec> logger,
-        SpecificationConfiguration configuration,
+        ElasticSpecificationConfiguration configuration,
         IFilterHandlerPipeline handlerPipeline)
         : base(logger, configuration, handlerPipeline)
     {
@@ -106,7 +152,7 @@ public class TraceHandlerA : IFilterHandler
 {
     public void Handle(QueryContext context, Action<QueryContext> next)
     {
-        var trace = (TraceFilter)context.FilterPropertyValue;
+        var trace = (TraceFilter)context.FilterPropertyValue!;
         trace.Trace.Add("A");
         next(context);
     }
@@ -121,7 +167,7 @@ public class TraceHandlerB : IFilterHandler
 {
     public void Handle(QueryContext context, Action<QueryContext> next)
     {
-        var trace = (TraceFilter)context.FilterPropertyValue;
+        var trace = (TraceFilter)context.FilterPropertyValue!;
         trace.Trace.Add("B");
         next(context);
     }
@@ -136,7 +182,7 @@ public class TraceHandlerShortCircuit : IFilterHandler
 {
     public void Handle(QueryContext context, Action<QueryContext> next)
     {
-        var trace = (TraceFilter)context.FilterPropertyValue;
+        var trace = (TraceFilter)context.FilterPropertyValue!;
         trace.Trace.Add("ShortCircuit");
     }
 
@@ -144,4 +190,25 @@ public class TraceHandlerShortCircuit : IFilterHandler
     {
         return context.FilterPropertyValue is TraceFilter;
     }
+}
+
+public class CountingHandler : IFilterHandler
+{
+    private static int _instanceCount;
+
+    public CountingHandler()
+    {
+        Interlocked.Increment(ref _instanceCount);
+    }
+
+    public static int HandlerInstanceCount => _instanceCount;
+
+    public static void Reset() => Interlocked.Exchange(ref _instanceCount, 0);
+
+    public void Handle(QueryContext context, Action<QueryContext> next)
+    {
+        next(context);
+    }
+
+    public bool CanHandle(QueryContext context) => true;
 }

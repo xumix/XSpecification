@@ -1,0 +1,1016 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
+using System.Threading;
+using System.Threading.Tasks;
+
+using Elastic.Clients.Elasticsearch;
+using Elastic.Clients.Elasticsearch.QueryDsl;
+
+using FluentAssertions;
+
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+
+using NUnit.Framework;
+
+using XSpecification.Core;
+using XSpecification.Elasticsearch;
+using XSpecification.Elasticsearch.Pipeline;
+
+namespace XSpecification.Elastic.Tests;
+
+[TestFixture]
+public class ElasticBehaviorTests
+{
+    [Test]
+    public void Empty_Filter_Produces_MatchAll()
+    {
+        using var provider = BuildProvider(cfg => cfg.AddSpecification<BehaviorSpec>());
+        var spec = provider.GetRequiredService<BehaviorSpec>();
+
+        var query = spec.CreateFilterQuery(new BehaviorFilter());
+        var json = ParseQuery(query);
+
+        json.ContainsKey("match_all").Should().BeTrue();
+        json["match_all"]!.AsObject().Count.Should().Be(0);
+        json.ContainsKey("bool").Should().BeFalse();
+    }
+
+    [Test]
+    public void ConstantFilterHandler_Default_DisableScoring_True_Produces_Flat_BoolFilter()
+    {
+        using var provider = BuildProvider(cfg => cfg.AddSpecification<BehaviorSpec>());
+        var spec = provider.GetRequiredService<BehaviorSpec>();
+
+        var singleQuery = spec.CreateFilterQuery(new BehaviorFilter { Id = 42 });
+        var singleJson = ParseQuery(singleQuery);
+
+        var singleBool = singleJson["bool"]!.AsObject();
+        singleBool.ContainsKey("must").Should().BeFalse();
+        singleBool.ContainsKey("must_not").Should().BeFalse();
+        singleBool.ContainsKey("should").Should().BeFalse();
+
+        var singleFilters = AsClauses(singleBool["filter"]);
+        singleFilters.Should().ContainSingle();
+        singleFilters[0]["term"]!["id"]!["value"]!.GetValue<int>().Should().Be(42);
+
+        var multiQuery = spec.CreateFilterQuery(new BehaviorFilter
+        {
+            Id = 42,
+            FirstName = "Alice",
+            IsActive = true,
+        });
+        var multiJson = ParseQuery(multiQuery);
+
+        var multiBool = multiJson["bool"]!.AsObject();
+        multiBool.ContainsKey("must").Should().BeFalse();
+        var multiFilters = AsClauses(multiBool["filter"]);
+        multiFilters.Should().HaveCount(3);
+        multiFilters.Should().OnlyContain(clause => clause.AsObject().ContainsKey("term"));
+        multiFilters[0]["term"]!["id"]!["value"]!.GetValue<int>().Should().Be(42);
+        multiFilters[1]["term"]!["firstName"]!["value"]!.GetValue<string>().Should().Be("Alice");
+        multiFilters[2]["term"]!["isActive"]!["value"]!.GetValue<bool>().Should().BeTrue();
+
+        var emptyStringQuery = spec.CreateFilterQuery(new BehaviorFilter { FirstName = string.Empty });
+        ParseQuery(emptyStringQuery).ContainsKey("match_all").Should().BeTrue();
+    }
+
+    [Test]
+    public void DisableScoring_False_Config_And_PerField_ConfigureField_Respect_Must_Filter_And_Boost()
+    {
+        using var scoredConfigProvider = BuildProvider(
+            cfg => cfg.AddSpecification<BehaviorSpec>(),
+            cfg => cfg.DisableScoring = false);
+        var scoredSpec = scoredConfigProvider.GetRequiredService<BehaviorSpec>();
+
+        var singleScored = ParseQuery(scoredSpec.CreateFilterQuery(new BehaviorFilter { Id = 7 }));
+        singleScored["term"]!["id"]!["value"]!.GetValue<int>().Should().Be(7);
+
+        var multiScored = ParseQuery(scoredSpec.CreateFilterQuery(new BehaviorFilter
+        {
+            Id = 7,
+            FirstName = "Bob",
+        }));
+        var multiScoredBool = multiScored["bool"]!.AsObject();
+        multiScoredBool.ContainsKey("filter").Should().BeFalse();
+        var mustClauses = AsClauses(multiScoredBool["must"]);
+        mustClauses.Should().HaveCount(2);
+        mustClauses[0]["term"]!["id"]!["value"]!.GetValue<int>().Should().Be(7);
+        mustClauses[1]["term"]!["firstName"]!["value"]!.GetValue<string>().Should().Be("Bob");
+
+        // Under default DisableScoring = true, ConfigureField can opt specific fields into scoring + boost,
+        // while boost on a disableScoring: true field must NOT emit "boost".
+        using var defaultConfigProvider = BuildProvider(cfg => cfg.AddSpecification<FieldOptionsSpec>());
+        var fieldSpec = defaultConfigProvider.GetRequiredService<FieldOptionsSpec>();
+
+        var mixedQuery = fieldSpec.CreateFilterQuery(new FieldOptionsFilter
+        {
+            Id = 5,
+            BoostedScored = "alpha",
+            BoostedUnscored = "beta",
+            FullTextTitle = "search",
+        });
+        var mixedBool = ParseQuery(mixedQuery)["bool"]!.AsObject();
+
+        var mixedMust = AsClauses(mixedBool["must"]);
+        mixedMust.Should().HaveCount(2);
+        mixedMust[0]["term"]!["boostedScored"]!["value"]!.GetValue<string>().Should().Be("alpha");
+        mixedMust[0]["term"]!["boostedScored"]!["boost"]!.GetValue<double>().Should().BeApproximately(2.5d, 1e-6);
+        mixedMust[1]["term"]!["fullTextTitle"]!["value"]!.GetValue<string>().Should().Be("search");
+
+        var mixedFilter = AsClauses(mixedBool["filter"]);
+        mixedFilter.Should().HaveCount(2);
+        mixedFilter[0]["term"]!["id"]!["value"]!.GetValue<int>().Should().Be(5);
+        mixedFilter[1]["term"]!["boostedUnscored"]!["value"]!.GetValue<string>().Should().Be("beta");
+        mixedFilter[1]["term"]!["boostedUnscored"]!.AsObject().ContainsKey("boost").Should().BeFalse();
+
+        // Even when config-level DisableScoring = false, per-field disableScoring: true keeps it in filter without boost.
+        using var overrideProvider = BuildProvider(
+            cfg => cfg.AddSpecification<FieldOptionsSpec>(),
+            cfg => cfg.DisableScoring = false);
+        var overrideSpec = overrideProvider.GetRequiredService<FieldOptionsSpec>();
+
+        var overrideQuery = overrideSpec.CreateFilterQuery(new FieldOptionsFilter
+        {
+            Id = 5,
+            BoostedUnscored = "gamma",
+        });
+        var overrideBool = ParseQuery(overrideQuery)["bool"]!.AsObject();
+        AsClauses(overrideBool["must"]).Should().ContainSingle()
+            .Which["term"]!["id"]!["value"]!.GetValue<int>().Should().Be(5);
+
+        var overrideFilter = AsClauses(overrideBool["filter"]).Should().ContainSingle().Subject;
+        overrideFilter["term"]!["boostedUnscored"]!["value"]!.GetValue<string>().Should().Be("gamma");
+        overrideFilter["term"]!["boostedUnscored"]!.AsObject().ContainsKey("boost").Should().BeFalse();
+    }
+
+    [Test]
+    public void FieldNamingPolicy_Resolves_CamelCase_JsonPropertyName_NestedPath_And_SnakeCaseOverride()
+    {
+        using var provider = BuildProvider(cfg =>
+        {
+            cfg.AddSpecification<CamelNamingSpec>();
+            cfg.AddSpecification<SnakeNamingSpec>();
+        });
+
+        var camelSpec = provider.GetRequiredService<CamelNamingSpec>();
+        var camelQuery = camelSpec.CreateFilterQuery(new NamingFilter
+        {
+            FirstName = "Alice",
+            CustomColumn = "custom",
+            ChildName = "leaf",
+            NestedCustom = "leaf-custom",
+        });
+
+        var camelFilters = AsClauses(ParseQuery(camelQuery)["bool"]!["filter"]);
+        camelFilters.Should().HaveCount(4);
+        GetSingleTermFieldName(camelFilters[0]).Should().Be("firstName");
+        GetSingleTermFieldName(camelFilters[1]).Should().Be("custom_col");
+        GetSingleTermFieldName(camelFilters[2]).Should().Be("nested.childName");
+        GetSingleTermFieldName(camelFilters[3]).Should().Be("nested.child_col");
+
+        var snakeSpec = provider.GetRequiredService<SnakeNamingSpec>();
+        var snakeQuery = snakeSpec.CreateFilterQuery(new NamingFilter
+        {
+            FirstName = "Alice",
+            CustomColumn = "custom",
+            ChildName = "leaf",
+            NestedCustom = "leaf-custom",
+        });
+
+        var snakeFilters = AsClauses(ParseQuery(snakeQuery)["bool"]!["filter"]);
+        snakeFilters.Should().HaveCount(4);
+        GetSingleTermFieldName(snakeFilters[0]).Should().Be("first_name");
+        GetSingleTermFieldName(snakeFilters[1]).Should().Be("custom_col");
+        GetSingleTermFieldName(snakeFilters[2]).Should().Be("nested.child_name");
+        GetSingleTermFieldName(snakeFilters[3]).Should().Be("nested.child_col");
+    }
+
+    [Test]
+    public void BoolFilter_Handles_Unset_True_False_IsNull_ShortCircuit_And_IsNotNull_Combined()
+    {
+        using var provider = BuildProvider(cfg => cfg.AddSpecification<BehaviorSpec>());
+        var spec = provider.GetRequiredService<BehaviorSpec>();
+
+        // Unset BoolFilter -> match_all
+        var unsetJson = ParseQuery(spec.CreateFilterQuery(new BehaviorFilter { BoolCheck = new BoolFilter() }));
+        unsetJson.ContainsKey("match_all").Should().BeTrue();
+
+        // true -> term in bool.filter
+        var trueJson = ParseQuery(spec.CreateFilterQuery(new BehaviorFilter { BoolCheck = true }));
+        var trueFilters = AsClauses(trueJson["bool"]!["filter"]);
+        trueFilters.Should().ContainSingle();
+        trueFilters[0]["term"]!["nullableBool"]!["value"]!.GetValue<bool>().Should().BeTrue();
+        trueJson["bool"]!.AsObject().ContainsKey("must").Should().BeFalse();
+
+        // false -> term in bool.filter
+        var falseJson = ParseQuery(spec.CreateFilterQuery(new BehaviorFilter { BoolCheck = false }));
+        var falseFilters = AsClauses(falseJson["bool"]!["filter"]);
+        falseFilters.Should().ContainSingle();
+        falseFilters[0]["term"]!["nullableBool"]!["value"]!.GetValue<bool>().Should().BeFalse();
+
+        // IsNull = true short-circuits even when Value = true
+        var isNullJson = ParseQuery(spec.CreateFilterQuery(new BehaviorFilter
+        {
+            BoolCheck = new BoolFilter { Value = true, IsNull = true },
+        }));
+        var isNullBool = isNullJson["bool"]!.AsObject();
+        isNullBool.ContainsKey("filter").Should().BeFalse();
+        isNullBool.ContainsKey("must").Should().BeFalse();
+        var mustNot = AsClauses(isNullBool["must_not"]);
+        mustNot.Should().ContainSingle();
+        mustNot[0]["exists"]!["field"]!.GetValue<string>().Should().Be("nullableBool");
+
+        // IsNotNull = true alone -> exists in bool.filter
+        var isNotNullOnlyJson = ParseQuery(spec.CreateFilterQuery(new BehaviorFilter
+        {
+            BoolCheck = new BoolFilter { IsNotNull = true },
+        }));
+        var isNotNullOnlyFilters = AsClauses(isNotNullOnlyJson["bool"]!["filter"]);
+        isNotNullOnlyFilters.Should().ContainSingle();
+        isNotNullOnlyFilters[0]["exists"]!["field"]!.GetValue<string>().Should().Be("nullableBool");
+
+        // IsNotNull = true + Value = true -> BOTH exists and term in bool.filter
+        var combinedJson = ParseQuery(spec.CreateFilterQuery(new BehaviorFilter
+        {
+            BoolCheck = new BoolFilter { Value = true, IsNotNull = true },
+        }));
+        var combinedBool = combinedJson["bool"]!.AsObject();
+        combinedBool.ContainsKey("must").Should().BeFalse();
+        combinedBool.ContainsKey("must_not").Should().BeFalse();
+        var combinedFilters = AsClauses(combinedBool["filter"]);
+        combinedFilters.Should().HaveCount(2);
+        combinedFilters[0]["exists"]!["field"]!.GetValue<string>().Should().Be("nullableBool");
+        combinedFilters[1]["term"]!["nullableBool"]!["value"]!.GetValue<bool>().Should().BeTrue();
+
+        // When config DisableScoring = false, ExistsQuery still stays in bool.filter while TermQuery moves to bool.must.
+        using var scoredProvider = BuildProvider(
+            cfg => cfg.AddSpecification<BehaviorSpec>(),
+            cfg => cfg.DisableScoring = false);
+        var scoredSpec = scoredProvider.GetRequiredService<BehaviorSpec>();
+        var scoredCombined = ParseQuery(scoredSpec.CreateFilterQuery(new BehaviorFilter
+        {
+            BoolCheck = new BoolFilter { Value = true, IsNotNull = true },
+        }))["bool"]!.AsObject();
+        AsClauses(scoredCombined["filter"]).Should().ContainSingle()
+            .Which["exists"]!["field"]!.GetValue<string>().Should().Be("nullableBool");
+        AsClauses(scoredCombined["must"]).Should().ContainSingle()
+            .Which["term"]!["nullableBool"]!["value"]!.GetValue<bool>().Should().BeTrue();
+    }
+
+    [Test]
+    public void EnumerableFilterHandler_Handles_Zero_One_And_Many_Items_Without_Constant_Collision()
+    {
+        using var provider = BuildProvider(cfg => cfg.AddSpecification<BehaviorSpec>());
+        var spec = provider.GetRequiredService<BehaviorSpec>();
+
+        // 0 items -> match_none
+        var emptyArrayJson = ParseQuery(spec.CreateFilterQuery(new BehaviorFilter { IdArray = [] }));
+        var emptyFilters = AsClauses(emptyArrayJson["bool"]!["filter"]);
+        emptyFilters.Should().ContainSingle();
+        emptyFilters[0].AsObject().ContainsKey("match_none").Should().BeTrue();
+
+        // 1 item -> term
+        var singleArrayJson = ParseQuery(spec.CreateFilterQuery(new BehaviorFilter { IdArray = [99] }));
+        var singleFilters = AsClauses(singleArrayJson["bool"]!["filter"]);
+        singleFilters.Should().ContainSingle();
+        singleFilters[0]["term"]!["id"]!["value"]!.GetValue<int>().Should().Be(99);
+
+        // Multiple items -> terms
+        var multiArrayJson = ParseQuery(spec.CreateFilterQuery(new BehaviorFilter { IdArray = [1, 2, 3] }));
+        var multiFilters = AsClauses(multiArrayJson["bool"]!["filter"]);
+        multiFilters.Should().ContainSingle();
+        var termsArray = multiFilters[0]["terms"]!["id"]!.AsArray();
+        termsArray.Select(n => n!.GetValue<int>()).Should().Equal(1, 2, 3);
+
+        // Nullable model property with plain int[]
+        var nullableArrayJson = ParseQuery(spec.CreateFilterQuery(new BehaviorFilter { NullableIntArray = [4, 5] }));
+        var nullableFilters = AsClauses(nullableArrayJson["bool"]!["filter"]);
+        nullableFilters.Should().ContainSingle();
+        nullableFilters[0]["terms"]!["nullableInt"]!.AsArray()
+            .Select(n => n!.GetValue<int>()).Should().Equal(4, 5);
+    }
+
+    [Test]
+    public void FieldValueConverter_Formats_Values_Invariantly_Under_CommaDecimal_Culture()
+    {
+        var previousCulture = CultureInfo.CurrentCulture;
+        var previousUiCulture = CultureInfo.CurrentUICulture;
+
+        try
+        {
+            var ruCulture = new CultureInfo("ru-RU");
+            CultureInfo.CurrentCulture = ruCulture;
+            CultureInfo.CurrentUICulture = ruCulture;
+
+            using var provider = BuildProvider(cfg => cfg.AddSpecification<InvariantValuesSpec>());
+            var spec = provider.GetRequiredService<InvariantValuesSpec>();
+
+            var guid = Guid.Parse("11223344-5566-7788-99aa-bbccddeeff00");
+            var utcDateTime = new DateTime(2024, 5, 6, 7, 8, 9, DateTimeKind.Utc);
+            var offsetDateTime = new DateTimeOffset(2024, 5, 6, 7, 8, 9, TimeSpan.FromHours(3));
+            var dateOnly = new DateOnly(2024, 5, 6);
+
+            var query = spec.CreateFilterQuery(new InvariantValuesFilter
+            {
+                DecimalValue = 12.34m,
+                DoubleValue = 56.78d,
+                FloatValue = 1.5f,
+                DateTimeValue = utcDateTime,
+                DateTimeOffsetValue = offsetDateTime,
+                DateOnlyValue = dateOnly,
+                GuidValue = guid,
+                Status = SampleStatus.Active,
+                BigFlags = BigEnum.HighBit,
+            });
+
+            var filters = AsClauses(ParseQuery(query)["bool"]!["filter"]);
+            filters.Should().HaveCount(9);
+
+            filters[0]["term"]!["decimalValue"]!["value"]!.GetValue<double>().Should().BeApproximately(12.34d, 1e-6);
+            filters[1]["term"]!["doubleValue"]!["value"]!.GetValue<double>().Should().BeApproximately(56.78d, 1e-6);
+            filters[2]["term"]!["floatValue"]!["value"]!.GetValue<double>().Should().BeApproximately(1.5d, 1e-6);
+            filters[3]["term"]!["dateTimeValue"]!["value"]!.GetValue<string>().Should().Be("2024-05-06T07:08:09.0000000Z");
+            filters[4]["term"]!["dateTimeOffsetValue"]!["value"]!.GetValue<string>().Should().Be("2024-05-06T07:08:09.0000000+03:00");
+            filters[5]["term"]!["dateOnlyValue"]!["value"]!.GetValue<string>().Should().Be("2024-05-06");
+            filters[6]["term"]!["guidValue"]!["value"]!.GetValue<string>().Should().Be("11223344-5566-7788-99aa-bbccddeeff00");
+            filters[7]["term"]!["status"]!["value"]!.GetValue<long>().Should().Be(2L);
+            filters[8]["term"]!["bigFlags"]!["value"]!.GetValue<double>().Should().Be((double)(ulong)BigEnum.HighBit);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = previousCulture;
+            CultureInfo.CurrentUICulture = previousUiCulture;
+        }
+    }
+
+    [Test]
+    public void Groups_Composition_And_Custom_HandleField_Produce_Flat_BoolQuery()
+    {
+        using var provider = BuildProvider(cfg =>
+        {
+            cfg.AddSpecification<BehaviorSpec>();
+            cfg.AddSpecification<MixedGroupSpec>();
+            cfg.AddSpecification<LeftCompositionSpec>();
+            cfg.AddSpecification<RightCompositionSpec>();
+            cfg.AddSpecification<CustomRawTermSpec>();
+        });
+
+        var spec = provider.GetRequiredService<BehaviorSpec>();
+
+        // Empty OrGroup -> match_all
+        ParseQuery(spec.CreateFilterQuery(new BehaviorFilter())).ContainsKey("match_all").Should().BeTrue();
+
+        // All non-scored OrGroup -> wrapped in bool.filter -> bool.should + minimum_should_match: 1
+        var orUnscoredJson = ParseQuery(spec.CreateFilterQuery(new BehaviorFilter
+        {
+            NameOrSecondary = "abc",
+        }));
+        var orUnscoredBool = orUnscoredJson["bool"]!.AsObject();
+        orUnscoredBool.ContainsKey("must").Should().BeFalse();
+        var orFilterClause = AsClauses(orUnscoredBool["filter"]).Should().ContainSingle().Subject;
+        var innerOr = orFilterClause["bool"]!.AsObject();
+        innerOr["minimum_should_match"]!.GetValue<int>().Should().Be(1);
+        var shouldBranches = AsClauses(innerOr["should"]);
+        shouldBranches.Should().HaveCount(2);
+        shouldBranches[0]["term"]!["firstName"]!["value"]!.GetValue<string>().Should().Be("abc");
+        shouldBranches[1]["term"]!["secondaryName"]!["value"]!.GetValue<string>().Should().Be("abc");
+
+        // Mixed scored/non-scored OrGroup combined with non-scored filter -> OrGroup in bool.must
+        var mixedSpec = provider.GetRequiredService<MixedGroupSpec>();
+        var mixedOrJson = ParseQuery(mixedSpec.CreateFilterQuery(new MixedGroupFilter
+        {
+            Id = 10,
+            Search = "xyz",
+        }));
+        var mixedBool = mixedOrJson["bool"]!.AsObject();
+        var mixedMust = AsClauses(mixedBool["must"]).Should().ContainSingle().Subject;
+        var mixedShouldBool = mixedMust["bool"]!.AsObject();
+        mixedShouldBool["minimum_should_match"]!.GetValue<int>().Should().Be(1);
+        var mixedBranches = AsClauses(mixedShouldBool["should"]);
+        mixedBranches.Should().HaveCount(2);
+        mixedBranches[0]["term"]!["scoredName"]!["value"]!.GetValue<string>().Should().Be("xyz");
+        mixedBranches[1]["term"]!["unscoredName"]!["value"]!.GetValue<string>().Should().Be("xyz");
+
+        var mixedFilter = AsClauses(mixedBool["filter"]).Should().ContainSingle().Subject;
+        mixedFilter["term"]!["id"]!["value"]!.GetValue<int>().Should().Be(10);
+
+        // AndGroup -> flattened into bool.filter
+        var andGroupJson = ParseQuery(spec.CreateFilterQuery(new BehaviorFilter
+        {
+            ScoreBand = 50,
+        }));
+        var andGroupBool = andGroupJson["bool"]!.AsObject();
+        andGroupBool.ContainsKey("must").Should().BeFalse();
+        var andGroupFilters = AsClauses(andGroupBool["filter"]);
+        andGroupFilters.Should().HaveCount(2);
+        andGroupFilters[0]["term"]!["scoreA"]!["value"]!.GetValue<int>().Should().Be(50);
+        andGroupFilters[1]["term"]!["scoreB"]!["value"]!.GetValue<int>().Should().Be(50);
+
+        // SpecificationCompositionExtensions.And / .Or
+        var leftSpec = provider.GetRequiredService<LeftCompositionSpec>();
+        var rightSpec = provider.GetRequiredService<RightCompositionSpec>();
+        var compFilter = new BehaviorFilter { Id = 1, FirstName = "Alice" };
+
+        var composedAndJson = ParseQuery(leftSpec.And(rightSpec, compFilter));
+        var composedAndBool = composedAndJson["bool"]!.AsObject();
+        composedAndBool.ContainsKey("must").Should().BeFalse();
+        var composedAndFilters = AsClauses(composedAndBool["filter"]);
+        composedAndFilters.Should().HaveCount(2);
+        composedAndFilters[0]["term"]!["id"]!["value"]!.GetValue<int>().Should().Be(1);
+        composedAndFilters[1]["term"]!["firstName"]!["value"]!.GetValue<string>().Should().Be("Alice");
+
+        var composedOrJson = ParseQuery(leftSpec.Or(rightSpec, compFilter));
+        var composedOrBool = composedOrJson["bool"]!.AsObject();
+        composedOrBool.ContainsKey("must").Should().BeFalse();
+        var composedOrInner = AsClauses(composedOrBool["filter"]).Should().ContainSingle().Subject["bool"]!.AsObject();
+        composedOrInner["minimum_should_match"]!.GetValue<int>().Should().Be(1);
+        var composedOrBranches = AsClauses(composedOrInner["should"]);
+        composedOrBranches.Should().HaveCount(2);
+        composedOrBranches[0]["term"]!["id"]!["value"]!.GetValue<int>().Should().Be(1);
+        composedOrBranches[1]["term"]!["firstName"]!["value"]!.GetValue<string>().Should().Be("Alice");
+
+        // Custom HandleField returning raw TermQuery mixed with auto-handled filter fields -> single flat BoolQuery
+        var customSpec = provider.GetRequiredService<CustomRawTermSpec>();
+        var customJson = ParseQuery(customSpec.CreateFilterQuery(new CustomRawFilter
+        {
+            Id = 7,
+            RawCode = "RAW-1",
+        }));
+        var customBool = customJson["bool"]!.AsObject();
+        var customMust = AsClauses(customBool["must"]).Should().ContainSingle().Subject;
+        customMust["term"]!["rawCode"]!["value"]!.GetValue<string>().Should().Be("RAW-1");
+        var customFilter = AsClauses(customBool["filter"]).Should().ContainSingle().Subject;
+        customFilter["term"]!["id"]!["value"]!.GetValue<int>().Should().Be(7);
+    }
+
+    [Test]
+    public void Obsolete_IOptions_Constructor_Resolves_Through_AddElasticSpecification_And_Propagates_Flags()
+    {
+        var strictServices = new ServiceCollection();
+        strictServices.AddLogging(c => c.AddDebug());
+        strictServices.AddElasticSpecification(
+            cfg => cfg.AddSpecification<LegacyOptionsStrictSpec>(),
+            cfg => cfg.DisablePropertyAutoHandling = true);
+
+        using var strictProvider = strictServices.BuildServiceProvider();
+        var strictSpec = strictProvider.GetRequiredService<LegacyOptionsStrictSpec>();
+        var viaInterface = strictProvider.GetRequiredService<ISpecification>();
+        ReferenceEquals(viaInterface, strictSpec).Should().BeTrue();
+
+        var throwAct = () => strictSpec.CreateFilterQuery(new LegacyOptionsFilter { Id = 1 });
+        throwAct.Should().Throw<InvalidOperationException>()
+            .Which.Message.Should().Contain(nameof(LegacyOptionsFilter.Id));
+
+        var handledServices = new ServiceCollection();
+        handledServices.AddLogging(c => c.AddDebug());
+        handledServices.AddElasticSpecification(
+            cfg => cfg.AddSpecification<LegacyOptionsHandledSpec>(),
+            cfg => cfg.DisablePropertyAutoHandling = true);
+
+        using var handledProvider = handledServices.BuildServiceProvider();
+        var handledSpec = handledProvider.GetRequiredService<LegacyOptionsHandledSpec>();
+
+        var query = handledSpec.CreateFilterQuery(new LegacyOptionsFilter { Id = 4 });
+        var filters = AsClauses(ParseQuery(query)["bool"]!["filter"]).Should().ContainSingle().Subject;
+        filters["term"]!["id"]!["value"]!.GetValue<int>().Should().Be(4);
+
+        var invalidServices = new ServiceCollection();
+        invalidServices.AddLogging();
+        var invalidAct = () => invalidServices.AddElasticSpecification(cfg => cfg.AddSpecification<string>());
+        invalidAct.Should().Throw<ArgumentException>();
+    }
+
+    [Test]
+    public void DebugLog_Guard_Skips_Serialization_And_Log_When_Debug_Disabled()
+    {
+        var spyDisabled = new SpyLoggerFactory(debugEnabled: false);
+        var disabledServices = new ServiceCollection();
+        disabledServices.AddSingleton<ILoggerFactory>(spyDisabled);
+        disabledServices.AddLogging();
+        disabledServices.AddElasticSpecification(cfg => cfg.AddSpecification<BehaviorSpec>());
+
+        using var disabledProvider = disabledServices.BuildServiceProvider();
+        var disabledSpec = disabledProvider.GetRequiredService<BehaviorSpec>();
+
+        _ = disabledSpec.CreateFilterQuery(new BehaviorFilter
+        {
+            Id = 1,
+            IdArray = [2, 3],
+            BoolCheck = new BoolFilter { IsNull = true },
+            SecondaryBoolCheck = new BoolFilter { IsNotNull = true, Value = true },
+        });
+
+        spyDisabled.LogCalls.Should().BeEmpty("LogLevel.Debug is disabled so no handler may invoke Log");
+        spyDisabled.DebugChecks.Should().BeGreaterThanOrEqualTo(4);
+
+        var spyEnabled = new SpyLoggerFactory(debugEnabled: true);
+        var enabledServices = new ServiceCollection();
+        enabledServices.AddSingleton<ILoggerFactory>(spyEnabled);
+        enabledServices.AddLogging(b => b.SetMinimumLevel(LogLevel.Debug));
+        enabledServices.AddElasticSpecification(cfg => cfg.AddSpecification<BehaviorSpec>());
+
+        using var enabledProvider = enabledServices.BuildServiceProvider();
+        var enabledSpec = enabledProvider.GetRequiredService<BehaviorSpec>();
+
+        _ = enabledSpec.CreateFilterQuery(new BehaviorFilter
+        {
+            Id = 1,
+            IdArray = [2, 3],
+            BoolCheck = new BoolFilter { IsNull = true },
+            SecondaryBoolCheck = new BoolFilter { IsNotNull = true, Value = true },
+        });
+
+        spyEnabled.LogCalls.Should().HaveCountGreaterThanOrEqualTo(4);
+    }
+
+    [Test]
+    public void Concurrent_FirstTime_CreateFilterQuery_Across_32_Threads_Produces_Identical_Json()
+    {
+        using var provider = BuildProvider(cfg => cfg.AddSpecification<BehaviorSpec>());
+        var spec = provider.GetRequiredService<BehaviorSpec>();
+
+        var filter = new BehaviorFilter
+        {
+            Id = 7,
+            FirstName = "Alice",
+            IdArray = [10, 20],
+            BoolCheck = new BoolFilter { Value = true, IsNotNull = true },
+            NameOrSecondary = "match",
+        };
+
+        const int threadCount = 32;
+        using var barrier = new Barrier(threadCount);
+        var exceptions = new ConcurrentBag<Exception>();
+        var results = new string[threadCount];
+
+        Parallel.For(0, threadCount, index =>
+        {
+            try
+            {
+                barrier.SignalAndWait();
+                results[index] = spec.CreateFilterQuery(filter).ToPrettyString();
+            }
+            catch (Exception ex)
+            {
+                exceptions.Add(ex);
+            }
+        });
+
+        exceptions.Should().BeEmpty();
+        results.Distinct(StringComparer.Ordinal).Should().ContainSingle();
+    }
+
+    private static ServiceProvider BuildProvider(
+        Action<Core.Pipeline.IRegistrationConfigurator<ElasticFilterHandlerCollection>> configureSpec,
+        Action<ElasticSpecificationConfiguration>? configureOptions = null)
+    {
+        var services = new ServiceCollection();
+        services.AddLogging(c => c.AddDebug());
+        services.AddElasticSpecification(configureSpec, configureOptions);
+        return services.BuildServiceProvider();
+    }
+
+    private static JsonObject ParseQuery(Query query)
+    {
+        var node = JsonNode.Parse(query.ToPrettyString());
+        return node!.AsObject();
+    }
+
+    private static IReadOnlyList<JsonNode> AsClauses(JsonNode? node)
+    {
+        node.Should().NotBeNull();
+        return node switch
+        {
+            JsonArray arr => arr.Where(item => item is not null).Select(item => item!).ToArray(),
+            JsonObject obj => [obj],
+            _ => throw new InvalidOperationException($"Unexpected JSON node type: {node!.GetType().Name}"),
+        };
+    }
+
+    private static string GetSingleTermFieldName(JsonNode clause)
+    {
+        var termObj = clause["term"]!.AsObject();
+        return termObj.Single().Key;
+    }
+
+    public sealed class BehaviorModel
+    {
+        public int Id { get; set; }
+
+        public string FirstName { get; set; } = string.Empty;
+
+        public string SecondaryName { get; set; } = string.Empty;
+
+        public bool IsActive { get; set; }
+
+        public bool? NullableBool { get; set; }
+
+        public bool? SecondaryNullableBool { get; set; }
+
+        public int? NullableInt { get; set; }
+
+        public int ScoreA { get; set; }
+
+        public int ScoreB { get; set; }
+    }
+
+    public sealed class BehaviorFilter
+    {
+        public int? Id { get; set; }
+
+        public string? FirstName { get; set; }
+
+        public bool? IsActive { get; set; }
+
+        public BoolFilter? BoolCheck { get; set; }
+
+        public BoolFilter? SecondaryBoolCheck { get; set; }
+
+        public int[]? IdArray { get; set; }
+
+        public int[]? NullableIntArray { get; set; }
+
+        public string? NameOrSecondary { get; set; }
+
+        public int? ScoreBand { get; set; }
+    }
+
+    public sealed class BehaviorSpec : SpecificationBase<BehaviorModel, BehaviorFilter>
+    {
+        public BehaviorSpec(
+            ILogger<BehaviorSpec> logger,
+            ElasticSpecificationConfiguration configuration,
+            IFilterHandlerPipeline handlerPipeline)
+            : base(logger, configuration, handlerPipeline)
+        {
+            HandleField(f => f.BoolCheck, m => m.NullableBool);
+            HandleField(f => f.SecondaryBoolCheck, m => m.SecondaryNullableBool);
+            HandleField(f => f.IdArray, m => m.Id);
+            HandleField(f => f.NullableIntArray, m => m.NullableInt);
+            OrGroup(f => f.NameOrSecondary, m => m.FirstName, m => m.SecondaryName);
+            AndGroup(f => f.ScoreBand, m => m.ScoreA, m => m.ScoreB);
+        }
+    }
+
+    public sealed class FieldOptionsModel
+    {
+        public int Id { get; set; }
+
+        public string BoostedScored { get; set; } = string.Empty;
+
+        public string BoostedUnscored { get; set; } = string.Empty;
+
+        public string FullTextTitle { get; set; } = string.Empty;
+    }
+
+    public sealed class FieldOptionsFilter
+    {
+        public int? Id { get; set; }
+
+        public string? BoostedScored { get; set; }
+
+        public string? BoostedUnscored { get; set; }
+
+        public string? FullTextTitle { get; set; }
+    }
+
+    public sealed class FieldOptionsSpec : SpecificationBase<FieldOptionsModel, FieldOptionsFilter>
+    {
+        public FieldOptionsSpec(
+            ILogger<FieldOptionsSpec> logger,
+            ElasticSpecificationConfiguration configuration,
+            IFilterHandlerPipeline handlerPipeline)
+            : base(logger, configuration, handlerPipeline)
+        {
+            ConfigureField(m => m.BoostedScored, boost: 2.5f, disableScoring: false);
+            ConfigureField(m => m.BoostedUnscored, boost: 2.5f, disableScoring: true);
+            ConfigureField(m => m.FullTextTitle, isFullText: true);
+        }
+    }
+
+    public sealed class NestedModel
+    {
+        public string ChildName { get; set; } = string.Empty;
+
+        [JsonPropertyName("child_col")]
+        public string CustomChild { get; set; } = string.Empty;
+    }
+
+    public sealed class NamingModel
+    {
+        public string FirstName { get; set; } = string.Empty;
+
+        [JsonPropertyName("custom_col")]
+        public string CustomColumn { get; set; } = string.Empty;
+
+        public NestedModel Nested { get; set; } = new();
+    }
+
+    public sealed class NamingFilter
+    {
+        public string? FirstName { get; set; }
+
+        public string? CustomColumn { get; set; }
+
+        public string? ChildName { get; set; }
+
+        public string? NestedCustom { get; set; }
+    }
+
+    public sealed class CamelNamingSpec : SpecificationBase<NamingModel, NamingFilter>
+    {
+        public CamelNamingSpec(
+            ILogger<CamelNamingSpec> logger,
+            ElasticSpecificationConfiguration configuration,
+            IFilterHandlerPipeline handlerPipeline)
+            : base(logger, configuration, handlerPipeline)
+        {
+            HandleField(f => f.ChildName, m => m.Nested.ChildName);
+            HandleField(f => f.NestedCustom, m => m.Nested.CustomChild);
+        }
+    }
+
+    public sealed class SnakeNamingSpec : SpecificationBase<NamingModel, NamingFilter>
+    {
+        public SnakeNamingSpec(
+            ILogger<SnakeNamingSpec> logger,
+            ElasticSpecificationConfiguration configuration,
+            IFilterHandlerPipeline handlerPipeline)
+            : base(logger, configuration, handlerPipeline)
+        {
+            HandleField(f => f.ChildName, m => m.Nested.ChildName);
+            HandleField(f => f.NestedCustom, m => m.Nested.CustomChild);
+        }
+
+        protected override JsonNamingPolicy FieldNamingPolicy => JsonNamingPolicy.SnakeCaseLower;
+    }
+
+    public enum SampleStatus
+    {
+        Inactive = 0,
+        Pending = 1,
+        Active = 2,
+    }
+
+    public enum BigEnum : ulong
+    {
+        None = 0,
+        HighBit = (ulong)long.MaxValue + 1UL,
+    }
+
+    public sealed class InvariantValuesModel
+    {
+        public decimal DecimalValue { get; set; }
+
+        public double DoubleValue { get; set; }
+
+        public float FloatValue { get; set; }
+
+        public DateTime DateTimeValue { get; set; }
+
+        public DateTimeOffset DateTimeOffsetValue { get; set; }
+
+        public DateOnly DateOnlyValue { get; set; }
+
+        public Guid GuidValue { get; set; }
+
+        public SampleStatus Status { get; set; }
+
+        public BigEnum BigFlags { get; set; }
+    }
+
+    public sealed class InvariantValuesFilter
+    {
+        public decimal? DecimalValue { get; set; }
+
+        public double? DoubleValue { get; set; }
+
+        public float? FloatValue { get; set; }
+
+        public DateTime? DateTimeValue { get; set; }
+
+        public DateTimeOffset? DateTimeOffsetValue { get; set; }
+
+        public DateOnly? DateOnlyValue { get; set; }
+
+        public Guid? GuidValue { get; set; }
+
+        public SampleStatus? Status { get; set; }
+
+        public BigEnum? BigFlags { get; set; }
+    }
+
+    public sealed class InvariantValuesSpec : SpecificationBase<InvariantValuesModel, InvariantValuesFilter>
+    {
+        public InvariantValuesSpec(
+            ILogger<InvariantValuesSpec> logger,
+            ElasticSpecificationConfiguration configuration,
+            IFilterHandlerPipeline handlerPipeline)
+            : base(logger, configuration, handlerPipeline)
+        {
+        }
+    }
+
+    public sealed class MixedGroupModel
+    {
+        public int Id { get; set; }
+
+        public string ScoredName { get; set; } = string.Empty;
+
+        public string UnscoredName { get; set; } = string.Empty;
+    }
+
+    public sealed class MixedGroupFilter
+    {
+        public int? Id { get; set; }
+
+        public string? Search { get; set; }
+    }
+
+    public sealed class MixedGroupSpec : SpecificationBase<MixedGroupModel, MixedGroupFilter>
+    {
+        public MixedGroupSpec(
+            ILogger<MixedGroupSpec> logger,
+            ElasticSpecificationConfiguration configuration,
+            IFilterHandlerPipeline handlerPipeline)
+            : base(logger, configuration, handlerPipeline)
+        {
+            ConfigureField(m => m.ScoredName, disableScoring: false);
+            OrGroup(f => f.Search, m => m.ScoredName, m => m.UnscoredName);
+        }
+    }
+
+    public sealed class LeftCompositionSpec : SpecificationBase<BehaviorModel, BehaviorFilter>
+    {
+        public LeftCompositionSpec(
+            ILogger<LeftCompositionSpec> logger,
+            ElasticSpecificationConfiguration configuration,
+            IFilterHandlerPipeline handlerPipeline)
+            : base(logger, configuration, handlerPipeline)
+        {
+            IgnoreField(f => f.FirstName);
+            IgnoreField(f => f.IsActive);
+            IgnoreField(f => f.BoolCheck);
+            IgnoreField(f => f.SecondaryBoolCheck);
+            IgnoreField(f => f.IdArray);
+            IgnoreField(f => f.NullableIntArray);
+            IgnoreField(f => f.NameOrSecondary);
+            IgnoreField(f => f.ScoreBand);
+        }
+    }
+
+    public sealed class RightCompositionSpec : SpecificationBase<BehaviorModel, BehaviorFilter>
+    {
+        public RightCompositionSpec(
+            ILogger<RightCompositionSpec> logger,
+            ElasticSpecificationConfiguration configuration,
+            IFilterHandlerPipeline handlerPipeline)
+            : base(logger, configuration, handlerPipeline)
+        {
+            IgnoreField(f => f.Id);
+            IgnoreField(f => f.IsActive);
+            IgnoreField(f => f.BoolCheck);
+            IgnoreField(f => f.SecondaryBoolCheck);
+            IgnoreField(f => f.IdArray);
+            IgnoreField(f => f.NullableIntArray);
+            IgnoreField(f => f.NameOrSecondary);
+            IgnoreField(f => f.ScoreBand);
+        }
+    }
+
+    public sealed class CustomRawModel
+    {
+        public int Id { get; set; }
+
+        public string RawCode { get; set; } = string.Empty;
+    }
+
+    public sealed class CustomRawFilter
+    {
+        public int? Id { get; set; }
+
+        public string? RawCode { get; set; }
+    }
+
+    public sealed class CustomRawTermSpec : SpecificationBase<CustomRawModel, CustomRawFilter>
+    {
+        public CustomRawTermSpec(
+            ILogger<CustomRawTermSpec> logger,
+            ElasticSpecificationConfiguration configuration,
+            IFilterHandlerPipeline handlerPipeline)
+            : base(logger, configuration, handlerPipeline)
+        {
+            HandleField(f => f.RawCode, (_, filter) =>
+            {
+                if (string.IsNullOrEmpty(filter.RawCode))
+                {
+                    return null;
+                }
+
+                return new TermQuery(GetIndexFieldName(m => m.RawCode), FieldValue.String(filter.RawCode));
+            });
+        }
+    }
+
+    public sealed class LegacyOptionsModel
+    {
+        public int Id { get; set; }
+    }
+
+    public sealed class LegacyOptionsFilter
+    {
+        public int? Id { get; set; }
+    }
+
+#pragma warning disable CS0618
+    public sealed class LegacyOptionsStrictSpec : SpecificationBase<LegacyOptionsModel, LegacyOptionsFilter>
+    {
+        public LegacyOptionsStrictSpec(
+            ILogger<LegacyOptionsStrictSpec> logger,
+            IOptions<XSpecification.Core.Options> options,
+            IFilterHandlerPipeline handlerPipeline)
+            : base(logger, options, handlerPipeline)
+        {
+        }
+    }
+
+    public sealed class LegacyOptionsHandledSpec : SpecificationBase<LegacyOptionsModel, LegacyOptionsFilter>
+    {
+        public LegacyOptionsHandledSpec(
+            ILogger<LegacyOptionsHandledSpec> logger,
+            IOptions<XSpecification.Core.Options> options,
+            IFilterHandlerPipeline handlerPipeline)
+            : base(logger, options, handlerPipeline)
+        {
+            HandleField(f => f.Id, m => m.Id);
+        }
+    }
+#pragma warning restore CS0618
+
+    private sealed class SpyLoggerFactory : ILoggerFactory
+    {
+        private readonly bool _debugEnabled;
+        private int _debugChecks;
+
+        public SpyLoggerFactory(bool debugEnabled)
+        {
+            _debugEnabled = debugEnabled;
+        }
+
+        public ConcurrentBag<string> LogCalls { get; } = new();
+
+        public int DebugChecks => Volatile.Read(ref _debugChecks);
+
+        public void AddProvider(ILoggerProvider provider)
+        {
+        }
+
+        public ILogger CreateLogger(string categoryName) => new SpyLogger(this);
+
+        public void Dispose()
+        {
+        }
+
+        private sealed class SpyLogger : ILogger
+        {
+            private readonly SpyLoggerFactory _owner;
+
+            public SpyLogger(SpyLoggerFactory owner)
+            {
+                _owner = owner;
+            }
+
+            public IDisposable? BeginScope<TState>(TState state)
+                where TState : notnull => null;
+
+            public bool IsEnabled(LogLevel logLevel)
+            {
+                if (logLevel == LogLevel.Debug)
+                {
+                    Interlocked.Increment(ref _owner._debugChecks);
+                    return _owner._debugEnabled;
+                }
+
+                return false;
+            }
+
+            public void Log<TState>(
+                LogLevel logLevel,
+                EventId eventId,
+                TState state,
+                Exception? exception,
+                Func<TState, Exception?, string> formatter)
+            {
+                _owner.LogCalls.Add(formatter(state, exception));
+            }
+        }
+    }
+}

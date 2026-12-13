@@ -1,16 +1,13 @@
 ﻿using System.Collections;
-using System.Linq.Expressions;
-using System.Reflection;
+using System.Globalization;
+
+using Elastic.Clients.Elasticsearch;
+using Elastic.Clients.Elasticsearch.QueryDsl;
 
 using Microsoft.Extensions.Logging;
 
-using Nest;
-
 using XSpecification.Core;
 using XSpecification.Elasticsearch.Pipeline;
-
-using Context = XSpecification.Core.Pipeline.Context;
-using LogLevel = Microsoft.Extensions.Logging.LogLevel;
 
 namespace XSpecification.Elasticsearch.Handlers;
 
@@ -29,55 +26,94 @@ public partial class EnumerableFilterHandler : IFilterHandler
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(next);
 
-        var ret = GetQuery(context);
-        if (ret != default)
+        var query = BuildQuery(context);
+        if (_logger.IsEnabled(LogLevel.Debug))
         {
-            LogCreatedEnumerableExpressionQuery(ret.ToPrettyString());
-
-            context.QueryContainer = context.QueryContainer && ret;
+            LogCreatedEnumerableQuery(query.ToPrettyString());
         }
 
+        context.AddQuery(query);
         next(context);
     }
 
+    /// <inheritdoc />
     public virtual bool CanHandle(QueryContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
-        var value = context.FilterPropertyValue!;
-        return value is IEnumerable && value is not string && value is not IListFilter;
+        return context.FilterPropertyValue is IEnumerable
+            && context.FilterPropertyValue is not string
+            && context.FilterPropertyValue is not IFilter;
     }
 
-    protected internal static QueryContainer GetQuery(QueryContext context)
+    protected internal static Query BuildQuery(QueryContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
 
-        var propertyType = context.ModelProperty!.PropertyType;
         var enumerable = (IEnumerable)context.FilterPropertyValue!;
-        var fieldName = context.IndexFieldName;
+        var values = ConvertToFieldValues(enumerable, context.ModelProperty?.PropertyType);
 
-        // Check if the property type is the same as the filter type
-        var terms = enumerable.ToArray(propertyType)!.Cast<object>().ToArray();
-
-        //Elastic may lag in the query of where in() with a single element
-        QueryBase query = terms.Length == 1
-            ? new TermQuery { Field = fieldName, Value = terms[0] }
-            : new TermsQuery { Field = fieldName, Terms = terms };
-
-        if (terms.Length == 0)
+        if (values.Length == 0)
         {
-            query.IsVerbatim = true;
+            return new MatchNoneQuery();
         }
 
-        //query.Boost = boost;
-
-        if (context.DisableScoring)
+        var boost = context.DisableScoring ? null : context.Boost;
+        if (values.Length == 1)
         {
-            query = +query;
+            return new TermQuery(context.IndexFieldName, values[0])
+            {
+                Boost = boost,
+            };
         }
 
-        return query;
+        return new TermsQuery(context.IndexFieldName, new TermsQueryField(values))
+        {
+            Boost = boost,
+        };
     }
 
-    [LoggerMessage(LogLevel.Debug, "Created Enumerable expression: {Query}")]
-    partial void LogCreatedEnumerableExpressionQuery(string query);
+    private static FieldValue[] ConvertToFieldValues(IEnumerable enumerable, Type? targetType)
+    {
+        var values = new List<FieldValue>();
+        var underlyingType = targetType is null ? null : Nullable.GetUnderlyingType(targetType) ?? targetType;
+        var allowNull = targetType is null || targetType.IsNullable();
+
+        foreach (var item in enumerable)
+        {
+            if (item is null)
+            {
+                if (!allowNull)
+                {
+                    throw new InvalidOperationException(
+                        $"Cannot convert null element to non-nullable type '{targetType!.Name}'.");
+                }
+
+                values.Add(FieldValue.Null);
+                continue;
+            }
+
+            object? converted;
+            if (underlyingType is null || underlyingType.IsInstanceOfType(item))
+            {
+                converted = item;
+            }
+            else if (underlyingType.IsEnum)
+            {
+                converted = item is string enumName
+                    ? Enum.Parse(underlyingType, enumName)
+                    : Enum.ToObject(underlyingType, item);
+            }
+            else
+            {
+                converted = Convert.ChangeType(item, underlyingType, CultureInfo.InvariantCulture);
+            }
+
+            values.Add(FieldValueConverter.Convert(converted));
+        }
+
+        return values.ToArray();
+    }
+
+    [LoggerMessage(LogLevel.Debug, "Created Enumerable query: {Query}")]
+    partial void LogCreatedEnumerableQuery(string query);
 }

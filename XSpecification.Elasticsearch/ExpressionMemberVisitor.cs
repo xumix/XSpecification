@@ -2,29 +2,27 @@
 
 namespace XSpecification.Elasticsearch;
 
+/// <summary>
+/// Collects the chain of <see cref="MemberExpression"/> nodes from a property path expression
+/// in outer-to-inner order (for example, <c>m =&gt; m.Nested.Child</c>).
+/// </summary>
 public sealed class ExpressionMemberVisitor : ExpressionVisitor
 {
     /// <summary>
-    ///     Initializes a new instance of the <see cref="T:Pp3.Common.Expressions.ExpressionCollectionVisitor" /> class.
+    /// Initializes a new instance of the <see cref="ExpressionMemberVisitor"/> class and walks
+    /// <paramref name="expression"/>.
     /// </summary>
-    /// <param name="expression">
-    ///     The expression tree to walk when populating this collection.
-    /// </param>
-    public ExpressionMemberVisitor(Expression expression) => Visit(expression);
+    /// <param name="expression">The expression tree to walk when populating <see cref="Expressions"/>.</param>
+    public ExpressionMemberVisitor(Expression expression)
+    {
+        ArgumentNullException.ThrowIfNull(expression);
+        Visit(expression);
+    }
 
+    /// <summary>Gets the ordered member expressions discovered along the path.</summary>
     public ICollection<MemberExpression> Expressions { get; } = new List<MemberExpression>();
 
-    /// <summary>
-    ///     Processes the provided <see cref="T:System.Linq.Expressions.Expression" /> object by adding it to this collection
-    ///     and then walking further down the tree.
-    /// </summary>
-    /// <param name="node">
-    ///     The expression to process to add to this collection and walk through.
-    /// </param>
-    /// <returns>
-    ///     The modified expression, assuming the expression was modified; otherwise, returns the
-    ///     original expression.
-    /// </returns>
+    /// <inheritdoc />
     protected override Expression VisitMember(MemberExpression node)
     {
         ArgumentNullException.ThrowIfNull(node);
