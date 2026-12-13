@@ -2,12 +2,9 @@
 
 namespace XSpecification.Core;
 
-public class RangeFilter<T> : ICloneable, IRangeFilter
+public class RangeFilter<T> : NullableFilterBase, ICloneable, IRangeFilter
     where T : struct
 {
-    private bool _isNotNull;
-    private bool _isNull;
-
     [JsonIgnore]
     public Type ElementType => typeof(T);
 
@@ -20,40 +17,6 @@ public class RangeFilter<T> : ICloneable, IRangeFilter
     ///  Indicates the range is exclusive
     /// </summary>
     public bool IsExclusive { get; set; }
-
-    /// <summary>
-    ///     Indicates that filtering must check model field for non-null value
-    /// </summary>
-    public bool IsNotNull
-    {
-        get => _isNotNull;
-
-        set
-        {
-            _isNotNull = value;
-            if (_isNotNull)
-            {
-                _isNull = false;
-            }
-        }
-    }
-
-    /// <summary>
-    ///     Indicates that filtering must check model field for null
-    /// </summary>
-    public bool IsNull
-    {
-        get => _isNull;
-
-        set
-        {
-            _isNull = value;
-            if (_isNull)
-            {
-                _isNotNull = false;
-            }
-        }
-    }
 
     /// <summary>
     ///     Range start, inclusive
@@ -83,6 +46,7 @@ public class RangeFilter<T> : ICloneable, IRangeFilter
         {
             Start = Start,
             End = End,
+            IsExclusive = IsExclusive,
             IsNotNull = IsNotNull,
             IsNull = IsNull,
             UseStartAsEquals = UseStartAsEquals,
@@ -94,7 +58,7 @@ public class RangeFilter<T> : ICloneable, IRangeFilter
     /// </summary>
     public bool HasValue()
     {
-        return Start.HasValue || End.HasValue || IsNull || IsNotNull;
+        return Start.HasValue || End.HasValue || HasNullCheck;
     }
 
     /// <summary>
@@ -104,8 +68,8 @@ public class RangeFilter<T> : ICloneable, IRangeFilter
     {
         Start = null;
         End = null;
-        IsNotNull = false;
-        IsNull = false;
+        IsExclusive = false;
+        ResetNullChecks();
         UseStartAsEquals = false;
     }
 
@@ -114,6 +78,6 @@ public class RangeFilter<T> : ICloneable, IRangeFilter
         return
             !HasValue()
                 ? "Empty"
-                : $"Start: {Start}, End: {End}, UseStartAsEquals: {UseStartAsEquals}, IsNull: {IsNull}, IsNotNull: {IsNotNull}, HasValue: {HasValue()}";
+                : $"Start: {Start}, End: {End}, IsExclusive: {IsExclusive}, UseStartAsEquals: {UseStartAsEquals}, IsNull: {IsNull}, IsNotNull: {IsNotNull}, HasValue: {HasValue()}";
     }
 }

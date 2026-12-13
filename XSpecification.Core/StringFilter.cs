@@ -1,10 +1,7 @@
 namespace XSpecification.Core;
 
-public class StringFilter : ICloneable, INullableFilter
+public class StringFilter : NullableFilterBase, ICloneable
 {
-    private bool _isNotNull;
-    private bool _isNull;
-
     public StringFilter(string value)
     {
         Value = value;
@@ -24,40 +21,6 @@ public class StringFilter : ICloneable, INullableFilter
     public bool StartsWith { get; set; }
 
     public bool EndsWith { get; set; }
-
-    /// <summary>
-    ///     Indicates that filtering must check model field for non-null value
-    /// </summary>
-    public bool IsNotNull
-    {
-        get => _isNotNull;
-
-        set
-        {
-            _isNotNull = value;
-            if (_isNotNull)
-            {
-                _isNull = false;
-            }
-        }
-    }
-
-    /// <summary>
-    ///     Indicates that filtering must check model field for null
-    /// </summary>
-    public bool IsNull
-    {
-        get => _isNull;
-
-        set
-        {
-            _isNull = value;
-            if (_isNull)
-            {
-                _isNotNull = false;
-            }
-        }
-    }
 
     /// <summary>
     ///     The value to use in filtering
@@ -88,7 +51,7 @@ public class StringFilter : ICloneable, INullableFilter
     /// </summary>
     public bool HasValue()
     {
-        return IsNull || IsNotNull || !IsEmpty();
+        return HasNullCheck || !IsEmpty();
     }
 
     /// <summary>
@@ -101,8 +64,7 @@ public class StringFilter : ICloneable, INullableFilter
 
     public void Reset()
     {
-        IsNotNull = false;
-        IsNull = false;
+        ResetNullChecks();
         Value = null;
         Contains = false;
         EndsWith = false;

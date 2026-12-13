@@ -4,11 +4,8 @@ using System.Text.Json.Serialization;
 
 namespace XSpecification.Core;
 
-public sealed class ListFilter<T> : IListFilter, IReadOnlyCollection<T>
+public sealed class ListFilter<T> : NullableFilterBase, IListFilter, IReadOnlyCollection<T>
 {
-    private bool _isNotNull;
-    private bool _isNull;
-
     public ListFilter()
         : this(null)
     {
@@ -42,40 +39,6 @@ public sealed class ListFilter<T> : IListFilter, IReadOnlyCollection<T>
     public bool IsInverted { get; set; }
 
     /// <summary>
-    ///     Indicates that filtering must check model field for non-null value
-    /// </summary>
-    public bool IsNotNull
-    {
-        get => _isNotNull;
-
-        set
-        {
-            _isNotNull = value;
-            if (_isNotNull)
-            {
-                _isNull = false;
-            }
-        }
-    }
-
-    /// <summary>
-    ///     Indicates that filtering must check model field for null
-    /// </summary>
-    public bool IsNull
-    {
-        get => _isNull;
-
-        set
-        {
-            _isNull = value;
-            if (_isNull)
-            {
-                _isNotNull = false;
-            }
-        }
-    }
-
-    /// <summary>
     ///  Filter values
     /// </summary>
     public List<T>? Values { get; set; }
@@ -83,7 +46,12 @@ public sealed class ListFilter<T> : IListFilter, IReadOnlyCollection<T>
     IEnumerable? IListFilter.Values
     {
         get => Values;
-        set => Values = (List<T>?)value;
+        set => Values = value switch
+        {
+            null => null,
+            IEnumerable<T> typed => typed.ToList(),
+            _ => value.Cast<T>().ToList(),
+        };
     }
 
     public static implicit operator ListFilter<T>(T value)
@@ -133,8 +101,8 @@ public sealed class ListFilter<T> : IListFilter, IReadOnlyCollection<T>
 
     public void Reset()
     {
-        IsNotNull = false;
-        IsNull = false;
+        IsInverted = false;
+        ResetNullChecks();
         Values = null;
     }
 
@@ -142,9 +110,10 @@ public sealed class ListFilter<T> : IListFilter, IReadOnlyCollection<T>
     {
         return new ListFilter<T>
         {
+            IsInverted = IsInverted,
             IsNotNull = IsNotNull,
             IsNull = IsNull,
-            Values = Values,
+            Values = Values != null ? new List<T>(Values) : null,
         };
     }
 
@@ -166,7 +135,7 @@ public sealed class ListFilter<T> : IListFilter, IReadOnlyCollection<T>
     /// </summary>
     public bool HasValue()
     {
-        return IsNull || IsNotNull || !IsEmpty();
+        return HasNullCheck || !IsEmpty();
     }
 
     /// <summary>
