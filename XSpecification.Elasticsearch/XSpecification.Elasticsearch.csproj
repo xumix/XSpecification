@@ -6,7 +6,6 @@
         <Nullable>enable</Nullable>
         <PackageId>XSpecification.Elasticsearch.Nest</PackageId>
         <Description>NEST 7.x backend for XSpecification. Translates the backend-agnostic IQueryNode AST into Nest.QueryContainer.</Description>
-        <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);CopyProjectReferencesToPackage</TargetsForTfmSpecificContentInPackage>
     </PropertyGroup>
 
     <ItemGroup>
@@ -20,12 +19,4 @@
     <ItemGroup>
         <ProjectReference Include="..\XSpecification.Core\XSpecification.Core.csproj" />
     </ItemGroup>
-
-    <Target Name="CopyProjectReferencesToPackage" DependsOnTargets="ResolveReferences">
-        <ItemGroup>
-            <TfmSpecificPackageFile Include="$(OutputPath)\XSpecification.Core.dll">
-                <PackagePath>$(PackagePathDir)\lib\$(TargetFramework)</PackagePath>
-            </TfmSpecificPackageFile>
-        </ItemGroup>
-    </Target>
 </Project>

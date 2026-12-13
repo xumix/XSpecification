@@ -74,7 +74,7 @@ namespace XSpecification.Elastic.Tests
             var context = new SpecimenContext(fixture);
             for (var i = 0; i < 10; i++)
             {
-                var filter = context.Create<ElsaticTestFilter>();
+                var filter = context.Create<ElasticTestFilter>();
                 spec.CreateFilterQuery(filter);
             }
         }
@@ -144,10 +144,10 @@ namespace XSpecification.Elastic.Tests
         {
             var spec = _serviceProvider.GetRequiredService<UnhandledTestSpec>();
 
-            var filter = new ElsaticTestFilter();
+            var filter = new ElasticTestFilter();
 
             Assert.That<Action>(() => { spec.CreateFilterQuery(filter); },
-                Throws.InstanceOf<InvalidOperationException>().And.Message.Contains(nameof(ElsaticTestFilter.Explicit)));
+                Throws.InstanceOf<InvalidOperationException>().And.Message.Contains(nameof(ElasticTestFilter.Explicit)));
         }
 
         [Test]
@@ -155,11 +155,11 @@ namespace XSpecification.Elastic.Tests
         {
             var spec = _serviceProvider.GetRequiredService<IncompatibleLinqTestSpec>();
 
-            var filter = new IncompatibleElsaticTestFilter { Incompatible = [1, 2] };
+            var filter = new IncompatibleElasticTestFilter { Incompatible = [1, 2] };
 
             Assert.That<Action>(() => { spec.CreateFilterQuery(filter); },
                 Throws.InstanceOf<AggregateException>()
-                      .And.Message.Contains(nameof(IncompatibleElsaticTestFilter.Incompatible)));
+                      .And.Message.Contains(nameof(IncompatibleElasticTestFilter.Incompatible)));
         }
 
         [Test]
