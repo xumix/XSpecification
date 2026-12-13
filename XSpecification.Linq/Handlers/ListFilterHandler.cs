@@ -23,10 +23,10 @@ public partial class ListFilterHandler : IFilterHandler
         ArgumentNullException.ThrowIfNull(next);
 
         var ret = GetExpression(context);
-        if (ret != default)
+        if (ret != null)
         {
             LogCreatedListExpressionExpression(ret.Body);
-            context.Expression.And(ret);
+            context.And(ret);
         }
 
         next(context);
@@ -35,13 +35,7 @@ public partial class ListFilterHandler : IFilterHandler
     public virtual bool CanHandle<TModel>(LinqFilterContext<TModel> context)
     {
         ArgumentNullException.ThrowIfNull(context);
-
-        if (!typeof(IListFilter).IsAssignableFrom(context.FilterProperty!.PropertyType))
-        {
-            return false;
-        }
-
-        return true;
+        return context.FilterPropertyValue is IListFilter;
     }
 
     protected static Expression<Func<TModel, bool>>? GetExpression<TModel>(LinqFilterContext<TModel> context)
@@ -50,9 +44,16 @@ public partial class ListFilterHandler : IFilterHandler
         var propAccessor = context.ModelPropertyExpression!;
         var value = (IListFilter)context.FilterPropertyValue!;
 
-        if (!value.HasValue())
+        if (value.IsEmpty())
         {
             return null;
+        }
+
+        if (!value.Cast<object?>().Any())
+        {
+            return value.IsInverted
+                ? static _ => true
+                : static _ => false;
         }
 
         var body = EnumerableFilterHandler.GetExpression<TModel>(context).Body;

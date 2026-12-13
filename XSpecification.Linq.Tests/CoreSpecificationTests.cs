@@ -262,7 +262,7 @@ public class CoreSpecificationTests
     {
         public StrictMissingNameSpec(
             ILogger<StrictMissingNameSpec> logger,
-            SpecificationConfiguration configuration,
+            LinqSpecificationConfiguration configuration,
             IFilterHandlerPipeline<StrictTestModel> handlerPipeline)
             : base(logger, configuration, handlerPipeline)
         {
@@ -274,7 +274,7 @@ public class CoreSpecificationTests
     {
         public StrictAllHandledSpec(
             ILogger<StrictAllHandledSpec> logger,
-            SpecificationConfiguration configuration,
+            LinqSpecificationConfiguration configuration,
             IFilterHandlerPipeline<StrictTestModel> handlerPipeline)
             : base(logger, configuration, handlerPipeline)
         {
@@ -329,7 +329,7 @@ public class CoreSpecificationTests
     {
         public ShadowSpec(
             ILogger<ShadowSpec> logger,
-            SpecificationConfiguration configuration,
+            LinqSpecificationConfiguration configuration,
             IFilterHandlerPipeline<ShadowDerivedModel> handlerPipeline)
             : base(logger, configuration, handlerPipeline)
         {
@@ -358,7 +358,7 @@ public class CoreSpecificationTests
     {
         public GroupTestSpec(
             ILogger<GroupTestSpec> logger,
-            SpecificationConfiguration configuration,
+            LinqSpecificationConfiguration configuration,
             IFilterHandlerPipeline<GroupTestModel> handlerPipeline)
             : base(logger, configuration, handlerPipeline)
         {
@@ -371,7 +371,7 @@ public class CoreSpecificationTests
     {
         protected AbstractCoreTestSpec(
             ILogger<AbstractCoreTestSpec> logger,
-            SpecificationConfiguration configuration,
+            LinqSpecificationConfiguration configuration,
             IFilterHandlerPipeline<StrictTestModel> handlerPipeline)
             : base(logger, configuration, handlerPipeline)
         {
@@ -396,7 +396,7 @@ public class CoreSpecificationTests
     {
         public TransformedSpec(
             ILogger<TransformedSpec> logger,
-            SpecificationConfiguration configuration,
+            LinqSpecificationConfiguration configuration,
             IFilterHandlerPipeline<TransformedModel> handlerPipeline)
             : base(logger, configuration, handlerPipeline)
         {

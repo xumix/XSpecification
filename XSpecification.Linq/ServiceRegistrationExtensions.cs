@@ -1,4 +1,5 @@
 ﻿using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 using XSpecification.Core;
 using XSpecification.Core.Pipeline;
@@ -11,19 +12,24 @@ public static class ServiceRegistrationExtensions
 {
     /// <summary>
     /// Register the LINQ specification backend. Use the optional <paramref name="configure"/>
-    /// callback to customize <see cref="SpecificationConfiguration"/>.
+    /// callback to customize <see cref="LinqSpecificationConfiguration"/>.
     /// </summary>
     public static IServiceCollection AddLinqSpecification(
         this IServiceCollection services,
         Action<IRegistrationConfigurator<LinqFilterHandlerCollection>> configureAction,
-        Action<SpecificationConfiguration>? configure = null)
+        Action<LinqSpecificationConfiguration>? configure = null)
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configureAction);
 
-        var configuration = new SpecificationConfiguration();
+        var configuration = new LinqSpecificationConfiguration();
         configure?.Invoke(configuration);
         services.AddSingleton(configuration);
+#pragma warning disable CS0618
+        services.TryAddSingleton(
+            Microsoft.Extensions.Options.Options.Create(
+                new Options { DisablePropertyAutoHandling = configuration.DisablePropertyAutoHandling }));
+#pragma warning restore CS0618
 
         var configurator = new RegistrationConfigurator<ISpecification, LinqFilterHandlerCollection>(services);
         services.AddSingleton(typeof(IFilterHandlerPipeline<>), typeof(FilterHandlerPipeline<>));
@@ -32,6 +38,7 @@ public static class ServiceRegistrationExtensions
         configurator.FilterHandlers.AddLast(typeof(ConstantFilterHandler));
         configurator.FilterHandlers.AddLast(typeof(EnumerableFilterHandler));
         configurator.FilterHandlers.AddLast(typeof(NullableFilterHandler));
+        configurator.FilterHandlers.AddLast(typeof(BoolFilterHandler));
         configurator.FilterHandlers.AddLast(typeof(ListFilterHandler));
         configurator.FilterHandlers.AddLast(typeof(StringFilterHandler));
         configurator.FilterHandlers.AddLast(typeof(RangeFilterHandler));

@@ -1,5 +1,5 @@
 ﻿using System.Collections;
-using System.Collections.Frozen;
+using System.Globalization;
 using System.Linq.Expressions;
 using System.Reflection;
 
@@ -13,16 +13,9 @@ namespace XSpecification.Linq.Handlers;
 
 public partial class EnumerableFilterHandler : IFilterHandler
 {
-    private static readonly FrozenDictionary<string, MethodInfo> TypeMethods =
-        new Dictionary<string, MethodInfo>
-        {
-            {
-                nameof(Enumerable.Contains), typeof(Enumerable)
-                                             .GetMethods()
-                                             .First(m => m.Name == nameof(Enumerable.Contains) &&
-                                                         m.GetParameters().Length == 2)
-            },
-        }.ToFrozenDictionary(StringComparer.Ordinal);
+    private static readonly MethodInfo ContainsMethod = typeof(Enumerable)
+        .GetMethods()
+        .First(m => m.Name == nameof(Enumerable.Contains) && m.GetParameters().Length == 2);
 
     private readonly ILogger<EnumerableFilterHandler> _logger;
 
@@ -38,12 +31,8 @@ public partial class EnumerableFilterHandler : IFilterHandler
         ArgumentNullException.ThrowIfNull(next);
 
         var ret = GetExpression<TModel>(context);
-        if (ret != default)
-        {
-            LogCreatedEnumerableExpressionExpression(ret.Body);
-
-            context.Expression.And(ret);
-        }
+        LogCreatedEnumerableExpressionExpression(ret.Body);
+        context.And(ret);
 
         next(context);
     }
@@ -51,28 +40,80 @@ public partial class EnumerableFilterHandler : IFilterHandler
     public virtual bool CanHandle<TModel>(LinqFilterContext<TModel> context)
     {
         ArgumentNullException.ThrowIfNull(context);
-        var value = context.FilterPropertyValue!;
-        return value is IEnumerable && value is not string && value is not IListFilter;
+        return context.FilterPropertyValue is IEnumerable
+            && context.FilterPropertyValue is not string
+            && context.FilterPropertyValue is not IFilter;
     }
 
     protected internal static Expression<Func<TModel, bool>> GetExpression<TModel>(Context context)
     {
         ArgumentNullException.ThrowIfNull(context);
         var propAccessor = context.ModelPropertyExpression!;
-        var propertyType = context.ModelProperty!.PropertyType;
+        var targetType = propAccessor.Body.Type;
         var enumerable = (IEnumerable)context.FilterPropertyValue!;
 
-        // Check if the property type is the same as the filter type
-        var castedValue = enumerable.ToArray(propertyType);
-        var constant =
-            ExpressionExtensions.CreateClosure(castedValue, typeof(IEnumerable<>).MakeGenericType(propertyType));
+        var typedArray = ConvertToTypedArray(enumerable, targetType);
+        if (typedArray.Length == 0)
+        {
+            return static _ => false;
+        }
 
-        var containsMethod = TypeMethods[nameof(Enumerable.Contains)];
+        var constant =
+            ExpressionExtensions.CreateClosure(typedArray, typeof(IEnumerable<>).MakeGenericType(targetType));
+
         Expression body =
-            Expression.Call(containsMethod.MakeGenericMethod(propertyType), constant, propAccessor.Body);
+            Expression.Call(ContainsMethod.MakeGenericMethod(targetType), constant, propAccessor.Body);
 
         var lam = (Expression<Func<TModel, bool>>)Expression.Lambda(body, propAccessor.Parameters);
         return lam;
+    }
+
+    private static Array ConvertToTypedArray(IEnumerable enumerable, Type targetType)
+    {
+        var items = new List<object?>();
+        var underlyingType = Nullable.GetUnderlyingType(targetType) ?? targetType;
+        var allowNull = targetType.IsNullable();
+
+        foreach (var item in enumerable)
+        {
+            if (item is null)
+            {
+                if (!allowNull)
+                {
+                    throw new InvalidOperationException(
+                        $"Cannot convert null element to non-nullable type '{targetType.Name}'.");
+                }
+
+                items.Add(null);
+                continue;
+            }
+
+            object? converted;
+            if (underlyingType.IsInstanceOfType(item))
+            {
+                converted = item;
+            }
+            else if (underlyingType.IsEnum)
+            {
+                converted = item is string enumName
+                    ? Enum.Parse(underlyingType, enumName)
+                    : Enum.ToObject(underlyingType, item);
+            }
+            else
+            {
+                converted = Convert.ChangeType(item, underlyingType, CultureInfo.InvariantCulture);
+            }
+
+            items.Add(converted);
+        }
+
+        var result = Array.CreateInstance(targetType, items.Count);
+        for (var i = 0; i < items.Count; i++)
+        {
+            result.SetValue(items[i], i);
+        }
+
+        return result;
     }
 
     [LoggerMessage(LogLevel.Debug, "Created Enumerable expression: {Expression}")]

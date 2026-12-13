@@ -1,4 +1,5 @@
-﻿using System.Linq.Expressions;
+﻿using System.Collections;
+using System.Linq.Expressions;
 
 using Microsoft.Extensions.Logging;
 
@@ -22,10 +23,11 @@ public partial class ConstantFilterHandler : IFilterHandler
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(next);
 
-        var ret = GetExpression<TModel>(context.FilterProperty!.PropertyType,
+        var ret = GetExpression<TModel>(
+            context.FilterProperty?.PropertyType ?? context.FilterPropertyValue!.GetType(),
             context.ModelPropertyExpression!,
             context.FilterPropertyValue);
-        context.Expression.And(ret);
+        context.And(ret);
 
         LogCreatedConstantExpressionExpression(ret.Body);
 
@@ -35,7 +37,8 @@ public partial class ConstantFilterHandler : IFilterHandler
     public virtual bool CanHandle<TModel>(LinqFilterContext<TModel> context)
     {
         ArgumentNullException.ThrowIfNull(context);
-        return context.FilterPropertyValue is not IFilter;
+        return context.FilterPropertyValue is not null and not IFilter
+            && (context.FilterPropertyValue is string || context.FilterPropertyValue is not IEnumerable);
     }
 
     protected internal static Expression<Func<TModel, bool>> GetExpression<TModel>(

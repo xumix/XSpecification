@@ -1,6 +1,6 @@
 using System.Linq.Expressions;
 
-using LinqKit;
+using XSpecification.Core;
 
 namespace XSpecification.Linq;
 
@@ -23,7 +23,7 @@ public static class SpecificationCompositionExtensions
         ArgumentNullException.ThrowIfNull(right);
         ArgumentNullException.ThrowIfNull(filter);
 
-        return left.CreateFilterExpression(filter).And(right.CreateFilterExpression(filter));
+        return ParameterVisitor.AndAlso(left.CreateFilterExpression(filter), right.CreateFilterExpression(filter));
     }
 
     /// <summary>Combine two specifications with logical OR for a given filter instance.</summary>
@@ -38,6 +38,6 @@ public static class SpecificationCompositionExtensions
         ArgumentNullException.ThrowIfNull(right);
         ArgumentNullException.ThrowIfNull(filter);
 
-        return left.CreateFilterExpression(filter).Or(right.CreateFilterExpression(filter));
+        return ParameterVisitor.OrElse(left.CreateFilterExpression(filter), right.CreateFilterExpression(filter));
     }
 }

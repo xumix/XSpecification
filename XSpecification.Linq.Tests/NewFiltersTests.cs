@@ -1,7 +1,4 @@
-#nullable disable
 using FluentAssertions;
-
-using LinqKit;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -83,21 +80,21 @@ public class NewFiltersTests
 
 public class OrGroupModel
 {
-    public string Name { get; set; }
+    public string? Name { get; set; }
 
-    public string ListName { get; set; }
+    public string? ListName { get; set; }
 }
 
 public class OrGroupFilter
 {
-    public string Search { get; set; }
+    public string? Search { get; set; }
 }
 
 public class OrGroupSpec : SpecificationBase<OrGroupModel, OrGroupFilter>
 {
     public OrGroupSpec(
         ILogger<OrGroupSpec> logger,
-        SpecificationConfiguration configuration,
+        LinqSpecificationConfiguration configuration,
         IFilterHandlerPipeline<OrGroupModel> handlerPipeline)
         : base(logger, configuration, handlerPipeline)
     {

@@ -11,7 +11,7 @@ public class BenchLinqSmallSpec : SpecificationBase<BenchModel, BenchSmallFilter
 {
     public BenchLinqSmallSpec(
         ILogger<BenchLinqSmallSpec> logger,
-        SpecificationConfiguration configuration,
+        LinqSpecificationConfiguration configuration,
         IFilterHandlerPipeline<BenchModel> handlerPipeline)
         : base(logger, configuration, handlerPipeline)
     {
@@ -22,7 +22,7 @@ public class BenchLinqLargeSpec : SpecificationBase<BenchModel, BenchLargeFilter
 {
     public BenchLinqLargeSpec(
         ILogger<BenchLinqLargeSpec> logger,
-        SpecificationConfiguration configuration,
+        LinqSpecificationConfiguration configuration,
         IFilterHandlerPipeline<BenchModel> handlerPipeline)
         : base(logger, configuration, handlerPipeline)
     {

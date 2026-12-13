@@ -38,11 +38,10 @@ public partial class StringFilterHandler : IFilterHandler
         ArgumentNullException.ThrowIfNull(next);
 
         var ret = GetExpression(context);
-        if (ret != default)
+        if (ret != null)
         {
             LogCreatedStringExpressionExpression(ret.Body);
-
-            context.Expression.And(ret);
+            context.And(ret);
         }
 
         next(context);
@@ -51,13 +50,7 @@ public partial class StringFilterHandler : IFilterHandler
     public virtual bool CanHandle<TModel>(LinqFilterContext<TModel> context)
     {
         ArgumentNullException.ThrowIfNull(context);
-
-        if (!typeof(StringFilter).IsAssignableFrom(context.FilterProperty!.PropertyType))
-        {
-            return false;
-        }
-
-        return true;
+        return context.FilterPropertyValue is StringFilter;
     }
 
     protected static Expression<Func<TModel, bool>>? GetExpression<TModel>(LinqFilterContext<TModel> context)
@@ -66,7 +59,7 @@ public partial class StringFilterHandler : IFilterHandler
         var propAccessor = context.ModelPropertyExpression!;
         var filter = (StringFilter)context.FilterPropertyValue!;
 
-        if (!filter.HasValue())
+        if (filter.IsEmpty())
         {
             return null;
         }
@@ -76,7 +69,7 @@ public partial class StringFilterHandler : IFilterHandler
             { Contains: true } => TypeMethods[nameof(string.Contains)],
             { StartsWith: true } => TypeMethods[nameof(string.StartsWith)],
             { EndsWith: true } => TypeMethods[nameof(string.EndsWith)],
-            _ => null
+            _ => null,
         };
 
         var value = ExpressionExtensions.CreateClosure(filter.Value, typeof(string));
@@ -85,16 +78,11 @@ public partial class StringFilterHandler : IFilterHandler
         Expression body;
         if (method == null)
         {
-            body = filter switch
-            {
-                { IsNull: true } => Expression.Equal(memberBody, Expression.Constant(null)),
-                { IsNotNull: true } => Expression.NotEqual(memberBody, Expression.Constant(null)),
-                _ => Expression.Equal(memberBody, value)
-            };
+            body = Expression.Equal(memberBody, value);
         }
         else
         {
-            body = Expression.NotEqual(memberBody, Expression.Constant(null)); // null check
+            body = Expression.NotEqual(memberBody, Expression.Constant(null, typeof(string)));
             body = Expression.AndAlso(body, Expression.Call(memberBody, method, value));
         }
 

@@ -1,4 +1,3 @@
-#nullable disable
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -126,7 +125,7 @@ public class PipelineOrderSpec : SpecificationBase<PipelineOrderModel, PipelineO
 {
     public PipelineOrderSpec(
         ILogger<PipelineOrderSpec> logger,
-        SpecificationConfiguration configuration,
+        LinqSpecificationConfiguration configuration,
         IFilterHandlerPipeline<PipelineOrderModel> handlerPipeline)
         : base(logger, configuration, handlerPipeline)
     {
@@ -152,7 +151,7 @@ public class TraceHandlerA : IFilterHandler
 {
     public void Handle<TModel>(LinqFilterContext<TModel> context, Action<LinqFilterContext<TModel>> next)
     {
-        var trace = (TraceFilter)context.FilterPropertyValue;
+        var trace = (TraceFilter)context.FilterPropertyValue!;
         trace.Trace.Add("A");
         next(context);
     }
@@ -167,7 +166,7 @@ public class TraceHandlerB : IFilterHandler
 {
     public void Handle<TModel>(LinqFilterContext<TModel> context, Action<LinqFilterContext<TModel>> next)
     {
-        var trace = (TraceFilter)context.FilterPropertyValue;
+        var trace = (TraceFilter)context.FilterPropertyValue!;
         trace.Trace.Add("B");
         next(context);
     }
@@ -182,7 +181,7 @@ public class TraceHandlerShortCircuit : IFilterHandler
 {
     public void Handle<TModel>(LinqFilterContext<TModel> context, Action<LinqFilterContext<TModel>> next)
     {
-        var trace = (TraceFilter)context.FilterPropertyValue;
+        var trace = (TraceFilter)context.FilterPropertyValue!;
         trace.Trace.Add("ShortCircuit");
     }
 
