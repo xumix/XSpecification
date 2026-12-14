@@ -12,6 +12,7 @@
     <File Path="stylecop.json" />
   </Folder>
   <Project Path="XSpecification.Core/XSpecification.Core.csproj" />
+  <Project Path="XSpecification.Core.Tests/XSpecification.Core.Tests.csproj" />
   <Project Path="XSpecification.Elastic.Tests/XSpecification.Elastic.Tests.csproj" />
   <Project Path="XSpecification.Elasticsearch/XSpecification.Elasticsearch.csproj" />
   <Project Path="XSpecification.Linq.Tests/XSpecification.Linq.Tests.csproj" />
