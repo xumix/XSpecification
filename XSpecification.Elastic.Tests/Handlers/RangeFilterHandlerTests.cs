@@ -74,9 +74,9 @@ public class RangeFilterHandlerTests
         AssertJsonEquals(Run(handler, scoreProp, new RangeFilter<int> { Start = 10, End = 20 }, "score").QueryContainer,
             """{"range":{"score":{"gte":10.0,"lte":20.0}}}""");
 
-        // Characterization: IsExclusive = true is currently ignored by Elasticsearch RangeFilterHandler (still emits gte/lte).
+        // IsExclusive = true emits gt/lt for numeric ranges
         AssertJsonEquals(Run(handler, scoreProp, new RangeFilter<int> { Start = 10, End = 20, IsExclusive = true }, "score").QueryContainer,
-            """{"range":{"score":{"gte":10.0,"lte":20.0}}}""");
+            """{"range":{"score":{"gt":10.0,"lt":20.0}}}""");
 
         // UseStartAsEquals with Start != null -> TermQuery with double
         AssertJsonEquals(Run(handler, scoreProp, new RangeFilter<int> { Start = 15, End = 30, UseStartAsEquals = true }, "score").QueryContainer,
@@ -110,6 +110,8 @@ public class RangeFilterHandlerTests
             """{"range":{"createdAt":{"lte":"2026-05-10T00:00:00Z"}}}""");
         AssertJsonEquals(Run(handler, dateProp, new RangeFilter<DateTime> { Start = d1, End = d2 }, "createdAt").QueryContainer,
             """{"range":{"createdAt":{"gte":"2026-05-01T00:00:00Z","lte":"2026-05-10T00:00:00Z"}}}""");
+        AssertJsonEquals(Run(handler, dateProp, new RangeFilter<DateTime> { Start = d1, End = d2, IsExclusive = true }, "createdAt").QueryContainer,
+            """{"range":{"createdAt":{"gt":"2026-05-01T00:00:00Z","lt":"2026-05-10T00:00:00Z"}}}""");
         AssertJsonEquals(Run(handler, dateProp, new RangeFilter<DateTime> { Start = d1, End = d2, UseStartAsEquals = true }, "createdAt").QueryContainer,
             """{"term":{"createdAt":{"value":"2026-05-01T00:00:00Z"}}}""");
         AssertJsonEquals(Run(handler, dateProp, new RangeFilter<DateTime> { Start = null, End = d2, UseStartAsEquals = true }, "createdAt").QueryContainer,

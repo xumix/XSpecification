@@ -226,6 +226,38 @@ public class ElasticSpecificationBehaviorTests
             .WithMessage("*Unable to create filter*Id*");
     }
 
+    [Test]
+    public void RawArrayPropertyInDefaultPipeline_IsHandledByEnumerableFilterHandler()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddElasticSpecification(cfg => cfg.AddSpecification<RawArraySpec>());
+        using var provider = services.BuildServiceProvider();
+
+        var spec = provider.GetRequiredService<RawArraySpec>();
+
+        AssertJsonEquals(spec.CreateFilterQuery(new RawArrayFilter { Id = new[] { 1, 2 } }),
+            """{"terms":{"id":[1,2]}}""");
+        AssertJsonEquals(spec.CreateFilterQuery(new RawArrayFilter { Id = new[] { 7 } }),
+            """{"term":{"id":{"value":7}}}""");
+    }
+
+    private sealed class RawArrayFilter
+    {
+        public int[]? Id { get; set; }
+    }
+
+    private sealed class RawArraySpec : SpecificationBase<BehaviorModel, RawArrayFilter>
+    {
+        public RawArraySpec(
+            ILogger<RawArraySpec> logger,
+            IOptions<Options> options,
+            IFilterHandlerPipeline handlerPipeline)
+            : base(logger, options, handlerPipeline)
+        {
+        }
+    }
+
     private static void AssertJsonEquals(QueryContainer container, string expectedJson)
     {
         var actual = container.ToPrettyString();

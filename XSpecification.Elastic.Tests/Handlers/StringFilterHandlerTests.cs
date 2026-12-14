@@ -105,9 +105,9 @@ public class StringFilterHandlerTests
         AssertJsonEquals(Run(handler, modelProp, new StringFilter("hello") { Contains = true, IsInverted = true }, "fullTextName").QueryContainer,
             """{"bool":{"must_not":[{"match":{"fullTextName":{"query":"hello"}}}]}}""");
 
-        // Characterization: DisableScoring = true is NOT applied when [Text] attribute is present.
+        // DisableScoring = true wraps [Text] queries in bool.filter too
         AssertJsonEquals(Run(handler, modelProp, new StringFilter("hello") { Contains = true }, "fullTextName", disableScoring: true).QueryContainer,
-            """{"match":{"fullTextName":{"query":"hello"}}}""");
+            """{"bool":{"filter":[{"match":{"fullTextName":{"query":"hello"}}}]}}""");
     }
 
     private static QueryContext Run(

@@ -1,4 +1,5 @@
-﻿using System.Linq.Expressions;
+﻿using System.Collections;
+using System.Linq.Expressions;
 
 using Microsoft.Extensions.Logging;
 
@@ -33,7 +34,8 @@ public partial class ConstantFilterHandler : IFilterHandler
 
     public virtual bool CanHandle(QueryContext context)
     {
-        return context.FilterPropertyValue is not IFilter;
+        return context.FilterPropertyValue is not IFilter
+            && (context.FilterPropertyValue is string || context.FilterPropertyValue is not IEnumerable);
     }
 
     protected internal static QueryContainer GetQuery(QueryContext context)

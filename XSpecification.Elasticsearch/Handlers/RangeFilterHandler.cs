@@ -70,12 +70,28 @@ public partial class RangeFilterHandler : IFilterHandler
 
                 if (rangeFilter.Start != null)
                 {
-                    dateQuery.GreaterThanOrEqualTo = (DateTime)rangeFilter.Start;
+                    var start = (DateTime)rangeFilter.Start;
+                    if (rangeFilter.IsExclusive)
+                    {
+                        dateQuery.GreaterThan = start;
+                    }
+                    else
+                    {
+                        dateQuery.GreaterThanOrEqualTo = start;
+                    }
                 }
 
                 if (rangeFilter.End != null)
                 {
-                    dateQuery.LessThanOrEqualTo = (DateTime)rangeFilter.End;
+                    var end = (DateTime)rangeFilter.End;
+                    if (rangeFilter.IsExclusive)
+                    {
+                        dateQuery.LessThan = end;
+                    }
+                    else
+                    {
+                        dateQuery.LessThanOrEqualTo = end;
+                    }
                 }
 
                 query = dateQuery;
@@ -93,12 +109,28 @@ public partial class RangeFilterHandler : IFilterHandler
 
                 if (rangeFilter.Start != null)
                 {
-                    numQuery.GreaterThanOrEqualTo = Convert.ToDouble(rangeFilter.Start);
+                    var start = Convert.ToDouble(rangeFilter.Start);
+                    if (rangeFilter.IsExclusive)
+                    {
+                        numQuery.GreaterThan = start;
+                    }
+                    else
+                    {
+                        numQuery.GreaterThanOrEqualTo = start;
+                    }
                 }
 
                 if (rangeFilter.End != null)
                 {
-                    numQuery.LessThanOrEqualTo = Convert.ToDouble(rangeFilter.End);
+                    var end = Convert.ToDouble(rangeFilter.End);
+                    if (rangeFilter.IsExclusive)
+                    {
+                        numQuery.LessThan = end;
+                    }
+                    else
+                    {
+                        numQuery.LessThanOrEqualTo = end;
+                    }
                 }
 
                 query = numQuery;

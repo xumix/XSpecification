@@ -28,8 +28,7 @@ public class ConstantFilterHandlerTests
         handler.CanHandle(new QueryContext { FilterPropertyValue = 42, IndexFieldName = "id" }).Should().BeTrue();
         handler.CanHandle(new QueryContext { FilterPropertyValue = "abc", IndexFieldName = "name" }).Should().BeTrue();
 
-        // Characterization: raw IEnumerable is not IFilter, so ConstantFilterHandler.CanHandle returns true.
-        handler.CanHandle(new QueryContext { FilterPropertyValue = new[] { 1, 2 }, IndexFieldName = "id" }).Should().BeTrue();
+        handler.CanHandle(new QueryContext { FilterPropertyValue = new[] { 1, 2 }, IndexFieldName = "id" }).Should().BeFalse();
 
         handler.CanHandle(new QueryContext { FilterPropertyValue = new ListFilter<int>(1), IndexFieldName = "id" }).Should().BeFalse();
         handler.CanHandle(new QueryContext { FilterPropertyValue = new StringFilter("a"), IndexFieldName = "name" }).Should().BeFalse();

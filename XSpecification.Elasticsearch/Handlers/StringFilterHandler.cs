@@ -78,7 +78,7 @@ public partial class StringFilterHandler : IFilterHandler
             query = !query;
         }
 
-        if (!isFullText && context.DisableScoring)
+        if (context.DisableScoring)
         {
             query = +query;
         }

@@ -26,7 +26,11 @@ public class LinqTestSpec : SpecificationBase<ElasticTestModel, ElsaticTestFilte
         {
             if (filter.Conditional)
             {
-                return CreateQueryFromFilterProperty(prop, f => f.Name, filter.Conditional.ToString());
+                return new TermQuery
+                {
+                    Field = GetIndexFieldName(f => f.Name),
+                    Value = filter.Conditional.ToString(),
+                };
             }
 
             if (!filter.Conditional && filter.Id == 312)
