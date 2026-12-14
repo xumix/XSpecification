@@ -398,3 +398,7 @@ FodyWeavers.xsd
 *.sln.iml
 .idea/*
 .idea/.idea.XSpecification/.idea/workspace.xml
+
+# Local worktrees and agent scratch
+.worktrees/
+.superpowers/
