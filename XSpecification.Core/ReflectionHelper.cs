@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Collections.Frozen;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq.Expressions;
 using System.Reflection;
 
@@ -147,5 +148,164 @@ namespace XSpecification.Core
                 type = type.BaseType;
             }
         }
+
+        public static bool TryGetEnumerableElementType(Type enumerableType, [NotNullWhen(true)] out Type? elementType)
+        {
+            ArgumentNullException.ThrowIfNull(enumerableType);
+
+            if (enumerableType == typeof(string))
+            {
+                elementType = null;
+                return false;
+            }
+
+            if (enumerableType.IsArray)
+            {
+                elementType = enumerableType.GetElementType()!;
+                return true;
+            }
+
+            if (enumerableType.IsGenericType && enumerableType.GetGenericTypeDefinition() == typeof(IEnumerable<>))
+            {
+                elementType = enumerableType.GetGenericArguments()[0];
+                return true;
+            }
+
+            foreach (var iface in enumerableType.GetInterfaces())
+            {
+                if (iface.IsGenericType && iface.GetGenericTypeDefinition() == typeof(IEnumerable<>))
+                {
+                    elementType = iface.GetGenericArguments()[0];
+                    return true;
+                }
+            }
+
+            elementType = null;
+            return false;
+        }
+
+        public static void CheckModelCompatibility(
+            object sourceValue,
+            Type modelPropertyType,
+            bool unwrapModelCollection = false)
+        {
+            ArgumentNullException.ThrowIfNull(sourceValue);
+            ArgumentNullException.ThrowIfNull(modelPropertyType);
+
+            if (unwrapModelCollection && TryGetEnumerableElementType(modelPropertyType, out var modelElementType))
+            {
+                modelPropertyType = modelElementType!;
+            }
+
+            var targetType = Nullable.GetUnderlyingType(modelPropertyType) ?? modelPropertyType;
+
+            switch (sourceValue)
+            {
+                case StringFilter:
+                    if (targetType != typeof(string))
+                    {
+                        throw CreateIncompatibleException(sourceValue, modelPropertyType);
+                    }
+
+                    return;
+
+                case BoolFilter:
+                    if (targetType != typeof(bool))
+                    {
+                        throw CreateIncompatibleException(sourceValue, modelPropertyType);
+                    }
+
+                    return;
+
+                case IRangeFilter rangeFilter:
+                {
+                    var elementType = Nullable.GetUnderlyingType(rangeFilter.ElementType) ?? rangeFilter.ElementType;
+                    if (!targetType.IsAssignableFrom(elementType))
+                    {
+                        throw CreateIncompatibleException(sourceValue, modelPropertyType);
+                    }
+
+                    return;
+                }
+
+                case IListFilter listFilter:
+                {
+                    if (!IsCompatibleCollectionElement(targetType, listFilter.ElementType))
+                    {
+                        throw CreateIncompatibleException(sourceValue, modelPropertyType);
+                    }
+
+                    return;
+                }
+
+                case IFilter:
+                    // Custom user filters skip strict structural checks so custom handlers work freely.
+                    return;
+
+                case IEnumerable enumerable when sourceValue is not string:
+                {
+                    if (TryGetEnumerableElementType(sourceValue.GetType(), out var elementType))
+                    {
+                        if (!IsCompatibleCollectionElement(targetType, elementType!))
+                        {
+                            throw CreateIncompatibleException(sourceValue, modelPropertyType);
+                        }
+
+                        return;
+                    }
+
+                    var allowsNullElement = modelPropertyType.IsNullable();
+                    foreach (var item in enumerable)
+                    {
+                        if (item is null)
+                        {
+                            if (!allowsNullElement)
+                            {
+                                throw CreateIncompatibleException(sourceValue, modelPropertyType);
+                            }
+
+                            continue;
+                        }
+
+                        if (!IsCompatibleCollectionElement(targetType, item.GetType()))
+                        {
+                            throw CreateIncompatibleException(sourceValue, modelPropertyType);
+                        }
+                    }
+
+                    return;
+                }
+
+                default:
+                {
+                    if (!targetType.IsAssignableFrom(sourceValue.GetType()))
+                    {
+                        throw CreateIncompatibleException(sourceValue, modelPropertyType);
+                    }
+
+                    return;
+                }
+            }
+        }
+
+        private static bool IsCompatibleCollectionElement(Type targetType, Type elementType)
+        {
+            var unwrapped = Nullable.GetUnderlyingType(elementType) ?? elementType;
+            if (targetType.IsAssignableFrom(unwrapped))
+            {
+                return true;
+            }
+
+            if (targetType.IsEnum)
+            {
+                return unwrapped == Enum.GetUnderlyingType(targetType) || unwrapped == typeof(string);
+            }
+
+            return false;
+        }
+
+        private static InvalidOperationException CreateIncompatibleException(object sourceValue, Type modelPropertyType) =>
+            new(
+                $"Filter value type '{sourceValue.GetType().Name}' is incompatible with model property type '{modelPropertyType.Name}'.");
     }
 }

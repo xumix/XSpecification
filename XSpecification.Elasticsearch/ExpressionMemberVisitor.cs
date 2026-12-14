@@ -27,14 +27,8 @@ public sealed class ExpressionMemberVisitor : ExpressionVisitor
     {
         ArgumentNullException.ThrowIfNull(node);
 
-        if (node.Expression is MemberExpression expression)
-        {
-            VisitMember(expression);
-            Expressions.Add(node);
-            return node;
-        }
-
+        var visited = base.VisitMember(node);
         Expressions.Add(node);
-        return base.VisitMember(node);
+        return visited;
     }
 }

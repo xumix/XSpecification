@@ -22,6 +22,11 @@ public partial class RangeFilterHandler : IFilterHandler
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(next);
 
+        if (context.ModelProperty is not null && context.FilterPropertyValue is not null)
+        {
+            ReflectionHelper.CheckModelCompatibility(context.FilterPropertyValue, context.ModelProperty.PropertyType);
+        }
+
         var ret = GetExpression(context);
         if (ret != null)
         {

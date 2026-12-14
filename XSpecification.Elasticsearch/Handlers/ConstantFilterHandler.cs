@@ -24,6 +24,14 @@ public partial class ConstantFilterHandler : IFilterHandler
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(next);
 
+        if (context.ModelProperty is not null && context.FilterPropertyValue is not null)
+        {
+            ReflectionHelper.CheckModelCompatibility(
+                context.FilterPropertyValue,
+                context.ModelProperty.PropertyType,
+                unwrapModelCollection: true);
+        }
+
         var query = BuildQuery(context);
         if (_logger.IsEnabled(LogLevel.Debug))
         {

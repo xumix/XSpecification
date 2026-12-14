@@ -1106,6 +1106,130 @@ public class ElasticBehaviorTests
         results.Distinct(StringComparer.Ordinal).Should().ContainSingle();
     }
 
+    [Test]
+    public void Array_And_Collection_Model_Fields_Support_Constant_String_List_Enumerable_And_Range_Filters()
+    {
+        using var provider = BuildProvider(cfg => cfg.AddSpecification<ArrayModelSpec>());
+        var spec = provider.GetRequiredService<ArrayModelSpec>();
+
+        var query = spec.CreateFilterQuery(new ArrayModelFilter
+        {
+            Tag = "sale",
+            TagSearch = new StringFilter("pro") { Contains = true },
+            CategoryIds = new ListFilter<int>(1, 2),
+            CategoryArray = [3, 4],
+            ScoreRange = new RangeFilter<int> { Start = 10, End = 20 },
+        });
+
+        var filters = AsClauses(ParseQuery(query)["bool"]!["filter"]);
+        filters.Should().HaveCount(5);
+        filters[0]["term"]!["tags"]!["value"]!.GetValue<string>().Should().Be("sale");
+        filters[1]["wildcard"]!["tags"]!["value"]!.GetValue<string>().Should().Be("*pro*");
+        filters[2]["terms"]!["categoryIds"]!.AsArray().Select(n => n!.GetValue<int>()).Should().Equal(1, 2);
+        filters[3]["terms"]!["categoryIds"]!.AsArray().Select(n => n!.GetValue<int>()).Should().Equal(3, 4);
+        filters[4]["range"]!["scores"]!["gte"]!.GetValue<int>().Should().Be(10);
+        filters[4]["range"]!["scores"]!["lte"]!.GetValue<int>().Should().Be(20);
+
+        var badAct = () => spec.CreateFilterQuery(new ArrayModelFilter { BadScoreFilter = new StringFilter("nope") });
+        badAct.Should().Throw<AggregateException>()
+            .WithInnerException<InvalidOperationException>();
+    }
+
+    [Test]
+    public void Null_Elements_In_Enumerable_And_ListFilter_Emit_Valid_Exists_Clauses_Instead_Of_Null_Terms()
+    {
+        using var provider = BuildProvider(cfg => cfg.AddSpecification<NullElementListSpec>());
+        var spec = provider.GetRequiredService<NullElementListSpec>();
+
+        // Only [null] -> bool.must_not: [exists]
+        var onlyNull = ParseQuery(spec.CreateFilterQuery(new NullElementListFilter
+        {
+            NullableIntArray = [null],
+        }))["bool"]!.AsObject();
+        onlyNull.ContainsKey("filter").Should().BeFalse();
+        AsClauses(onlyNull["must_not"]).Should().ContainSingle()
+            .Which["exists"]!["field"]!.GetValue<string>().Should().Be("nullableInt");
+
+        // Mixed [1, 2, null] -> bool.filter: [bool.should: [terms([1, 2]), bool.must_not: [exists]], minimum_should_match: 1]
+        var mixed = ParseQuery(spec.CreateFilterQuery(new NullElementListFilter
+        {
+            NullableIntArray = [1, 2, null],
+        }))["bool"]!.AsObject();
+        var mixedOr = AsClauses(mixed["filter"]).Should().ContainSingle().Subject["bool"]!.AsObject();
+        mixedOr["minimum_should_match"]!.GetValue<int>().Should().Be(1);
+        var mixedBranches = AsClauses(mixedOr["should"]);
+        mixedBranches.Should().HaveCount(2);
+        mixedBranches[0]["terms"]!["nullableInt"]!.AsArray().Select(n => n!.GetValue<int>()).Should().Equal(1, 2);
+        AsClauses(mixedBranches[1]["bool"]!["must_not"]).Should().ContainSingle()
+            .Which["exists"]!["field"]!.GetValue<string>().Should().Be("nullableInt");
+
+        // Inverted [null] -> bool.filter: [exists]
+        var invertedOnlyNull = ParseQuery(spec.CreateFilterQuery(new NullElementListFilter
+        {
+            NullableIntList = new ListFilter<int?>(new int?[] { null }) { IsInverted = true },
+        }))["bool"]!.AsObject();
+        invertedOnlyNull.ContainsKey("must_not").Should().BeFalse();
+        AsClauses(invertedOnlyNull["filter"]).Should().ContainSingle()
+            .Which["exists"]!["field"]!.GetValue<string>().Should().Be("nullableInt");
+
+        // Inverted [1, 2, null] -> bool.filter: [exists] AND bool.must_not: [terms([1, 2])]
+        var invertedMixed = ParseQuery(spec.CreateFilterQuery(new NullElementListFilter
+        {
+            NullableIntList = new ListFilter<int?>(new int?[] { 1, 2, null }) { IsInverted = true },
+        }))["bool"]!.AsObject();
+        AsClauses(invertedMixed["filter"]).Should().ContainSingle()
+            .Which["exists"]!["field"]!.GetValue<string>().Should().Be("nullableInt");
+        AsClauses(invertedMixed["must_not"]).Should().ContainSingle()
+            .Which["terms"]!["nullableInt"]!.AsArray().Select(n => n!.GetValue<int>()).Should().Equal(1, 2);
+    }
+
+    [Test]
+    public void Custom_Handler_Before_ConstantFilterHandler_And_Enum_Collections_Work_In_Elasticsearch()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging(c => c.AddDebug());
+        services.AddElasticSpecification(cfg =>
+        {
+            cfg.AddSpecification<CustomElasticHandlerSpec>();
+            cfg.FilterHandlers.AddBefore<XSpecification.Elasticsearch.Handlers.ConstantFilterHandler>(typeof(DateOnlyToDateTimeElasticHandler));
+        });
+
+        using var provider = services.BuildServiceProvider();
+        var spec = provider.GetRequiredService<CustomElasticHandlerSpec>();
+
+        var query = spec.CreateFilterQuery(new CustomElasticHandlerFilter
+        {
+            CreatedDate = new DateOnly(2024, 5, 1),
+            StatusNames = ["Active", "Pending"],
+        });
+
+        var filters = AsClauses(ParseQuery(query)["bool"]!["filter"]);
+        filters.Should().HaveCount(2);
+        filters[0]["range"]!["createdAt"]!["gte"]!.GetValue<string>().Should().Be("2024-05-01");
+        filters[1]["terms"]!["status"]!.AsArray().Select(n => n!.GetValue<long>()).Should().Equal(2L, 1L);
+    }
+
+    [Test]
+    public void ConfigureField_In_Base_Spec_Survives_Derived_FieldNamingPolicy_And_ExpressionMemberVisitor_Handles_Casts()
+    {
+        using var provider = BuildProvider(cfg => cfg.AddSpecification<DerivedSnakeFullTextSpec>());
+        var spec = provider.GetRequiredService<DerivedSnakeFullTextSpec>();
+
+        var query = spec.CreateFilterQuery(new DerivedNamingFilter
+        {
+            FullTitle = new StringFilter("hello world"),
+        });
+
+        var json = ParseQuery(query);
+        json["match_phrase"]!["full_title"]!["query"]!.GetValue<string>().Should().Be("hello world");
+        json["match_phrase"]!["full_title"]!["boost"]!.GetValue<double>().Should().BeApproximately(3.5d, 1e-6);
+
+        var castPath = QueryHelpers.GetPropertyPath<PolymorphicParentModel, string>(
+            m => ((DerivedNestedModel)m.BaseNested).ChildName,
+            JsonNamingPolicy.CamelCase);
+        castPath.Should().Be("baseNested.childName");
+    }
+
     private static ServiceProvider BuildProvider(
         Action<Core.Pipeline.IRegistrationConfigurator<ElasticFilterHandlerCollection>> configureSpec,
         Action<ElasticSpecificationConfiguration>? configureOptions = null)
@@ -1639,5 +1763,164 @@ public class ElasticBehaviorTests
             HandleField(f => f.NullableIntRange, m => m.NullableInt);
             OrGroup(f => f.TitleOrCode, m => m.Title, m => m.Code);
         }
+    }
+
+    public sealed class ArrayModel
+    {
+        public string[] Tags { get; set; } = [];
+
+        public List<int> CategoryIds { get; set; } = [];
+
+        public int[] Scores { get; set; } = [];
+    }
+
+    public sealed class ArrayModelFilter
+    {
+        public string? Tag { get; set; }
+
+        public StringFilter? TagSearch { get; set; }
+
+        public ListFilter<int>? CategoryIds { get; set; }
+
+        public int[]? CategoryArray { get; set; }
+
+        public RangeFilter<int>? ScoreRange { get; set; }
+
+        public StringFilter? BadScoreFilter { get; set; }
+    }
+
+    public sealed class ArrayModelSpec : SpecificationBase<ArrayModel, ArrayModelFilter>
+    {
+        public ArrayModelSpec(
+            ILogger<ArrayModelSpec> logger,
+            ElasticSpecificationConfiguration configuration,
+            IFilterHandlerPipeline handlerPipeline)
+            : base(logger, configuration, handlerPipeline)
+        {
+            HandleField(f => f.Tag, m => m.Tags);
+            HandleField(f => f.TagSearch, m => m.Tags);
+            HandleField(f => f.CategoryArray, m => m.CategoryIds);
+            HandleField(f => f.ScoreRange, m => m.Scores);
+            HandleField(f => f.BadScoreFilter, m => m.Scores);
+        }
+    }
+
+    public sealed class NullElementListModel
+    {
+        public int? NullableInt { get; set; }
+    }
+
+    public sealed class NullElementListFilter
+    {
+        public int?[]? NullableIntArray { get; set; }
+
+        public ListFilter<int?>? NullableIntList { get; set; }
+    }
+
+    public sealed class NullElementListSpec : SpecificationBase<NullElementListModel, NullElementListFilter>
+    {
+        public NullElementListSpec(
+            ILogger<NullElementListSpec> logger,
+            ElasticSpecificationConfiguration configuration,
+            IFilterHandlerPipeline handlerPipeline)
+            : base(logger, configuration, handlerPipeline)
+        {
+            HandleField(f => f.NullableIntArray, m => m.NullableInt);
+            HandleField(f => f.NullableIntList, m => m.NullableInt);
+        }
+    }
+
+    public sealed class CustomElasticHandlerModel
+    {
+        public DateTime CreatedAt { get; set; }
+
+        public SampleStatus Status { get; set; }
+    }
+
+    public sealed class CustomElasticHandlerFilter
+    {
+        public DateOnly? CreatedDate { get; set; }
+
+        public string[]? StatusNames { get; set; }
+    }
+
+    public sealed class CustomElasticHandlerSpec : SpecificationBase<CustomElasticHandlerModel, CustomElasticHandlerFilter>
+    {
+        public CustomElasticHandlerSpec(
+            ILogger<CustomElasticHandlerSpec> logger,
+            ElasticSpecificationConfiguration configuration,
+            IFilterHandlerPipeline handlerPipeline)
+            : base(logger, configuration, handlerPipeline)
+        {
+            HandleField(f => f.CreatedDate, m => m.CreatedAt);
+            HandleField(f => f.StatusNames, m => m.Status);
+        }
+    }
+
+    public sealed class DateOnlyToDateTimeElasticHandler : XSpecification.Elasticsearch.Handlers.IFilterHandler
+    {
+        public bool CanHandle(QueryContext context) =>
+            context.FilterPropertyValue is DateOnly && context.ModelProperty?.PropertyType == typeof(DateTime);
+
+        public void Handle(QueryContext context, Action<QueryContext> next)
+        {
+            var date = (DateOnly)context.FilterPropertyValue!;
+            context.AddQuery(new DateRangeQuery(context.IndexFieldName)
+            {
+                Gte = DateMath.Anchored(date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)),
+            });
+        }
+    }
+
+    public sealed class DerivedNamingModel
+    {
+        public string FullTitle { get; set; } = string.Empty;
+    }
+
+    public sealed class DerivedNamingFilter
+    {
+        public StringFilter? FullTitle { get; set; }
+    }
+
+    public abstract class BaseFullTextSpec : SpecificationBase<DerivedNamingModel, DerivedNamingFilter>
+    {
+        protected BaseFullTextSpec(
+            ILogger logger,
+            ElasticSpecificationConfiguration configuration,
+            IFilterHandlerPipeline handlerPipeline)
+            : base((ILogger<SpecificationBase<DerivedNamingModel, DerivedNamingFilter>>)logger, configuration, handlerPipeline)
+        {
+            ConfigureField(m => m.FullTitle, isFullText: true, boost: 3.5f);
+        }
+    }
+
+    public sealed class DerivedSnakeFullTextSpec : BaseFullTextSpec
+    {
+        private readonly JsonNamingPolicy _policy;
+
+        public DerivedSnakeFullTextSpec(
+            ILogger<DerivedSnakeFullTextSpec> logger,
+            ElasticSpecificationConfiguration configuration,
+            IFilterHandlerPipeline handlerPipeline)
+            : base(logger, configuration, handlerPipeline)
+        {
+            _policy = JsonNamingPolicy.SnakeCaseLower;
+        }
+
+        protected override JsonNamingPolicy FieldNamingPolicy => _policy;
+    }
+
+    public class BaseNestedModel
+    {
+    }
+
+    public sealed class DerivedNestedModel : BaseNestedModel
+    {
+        public string ChildName { get; set; } = string.Empty;
+    }
+
+    public sealed class PolymorphicParentModel
+    {
+        public BaseNestedModel BaseNested { get; set; } = new DerivedNestedModel();
     }
 }

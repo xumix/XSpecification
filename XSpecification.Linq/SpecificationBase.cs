@@ -88,7 +88,6 @@ public abstract class SpecificationBase<TModel, TFilter>
         try
         {
             var modelProperty = ReflectionHelper.GetPropertyInfo(modelProp);
-            CheckModelCompatibility(sourceValue, modelProperty.PropertyType);
 
             var context = new LinqFilterContext<TModel>
             {

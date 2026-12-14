@@ -22,6 +22,14 @@ public partial class NullableFilterHandler : IFilterHandler
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(next);
 
+        if (context.ModelProperty is not null && context.FilterPropertyValue is not null)
+        {
+            ReflectionHelper.CheckModelCompatibility(
+                context.FilterPropertyValue,
+                context.ModelProperty.PropertyType,
+                unwrapModelCollection: true);
+        }
+
         var nullableFilter = (INullableFilter)context.FilterPropertyValue!;
 
         if (nullableFilter.IsNull)

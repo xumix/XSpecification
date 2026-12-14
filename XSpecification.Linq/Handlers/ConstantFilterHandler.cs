@@ -23,6 +23,11 @@ public partial class ConstantFilterHandler : IFilterHandler
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(next);
 
+        if (context.ModelProperty is not null && context.FilterPropertyValue is not null)
+        {
+            ReflectionHelper.CheckModelCompatibility(context.FilterPropertyValue, context.ModelProperty.PropertyType);
+        }
+
         var ret = GetExpression<TModel>(
             context.FilterProperty?.PropertyType ?? context.FilterPropertyValue!.GetType(),
             context.ModelPropertyExpression!,

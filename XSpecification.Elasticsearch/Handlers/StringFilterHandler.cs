@@ -23,6 +23,14 @@ public partial class StringFilterHandler : IFilterHandler
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(next);
 
+        if (context.ModelProperty is not null && context.FilterPropertyValue is not null)
+        {
+            ReflectionHelper.CheckModelCompatibility(
+                context.FilterPropertyValue,
+                context.ModelProperty.PropertyType,
+                unwrapModelCollection: true);
+        }
+
         var stringFilter = (StringFilter)context.FilterPropertyValue!;
         var query = BuildQuery(context);
 

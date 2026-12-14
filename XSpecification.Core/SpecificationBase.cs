@@ -1,4 +1,3 @@
-using System.Collections;
 using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq.Expressions;
@@ -218,103 +217,8 @@ public abstract class SpecificationBase<TModel, TFilter, TResult>
 
     protected delegate TResult? FilterPropertyHandler(PropertyInfo prop, TFilter filter);
 
-    protected static void CheckModelCompatibility(object sourceValue, Type modelPropertyType)
-    {
-        ArgumentNullException.ThrowIfNull(sourceValue);
-        ArgumentNullException.ThrowIfNull(modelPropertyType);
-
-        var targetType = Nullable.GetUnderlyingType(modelPropertyType) ?? modelPropertyType;
-
-        switch (sourceValue)
-        {
-            case StringFilter:
-                if (targetType != typeof(string))
-                {
-                    throw CreateIncompatibleException(sourceValue, modelPropertyType);
-                }
-
-                return;
-
-            case BoolFilter:
-                if (targetType != typeof(bool))
-                {
-                    throw CreateIncompatibleException(sourceValue, modelPropertyType);
-                }
-
-                return;
-
-            case IRangeFilter rangeFilter:
-            {
-                var elementType = Nullable.GetUnderlyingType(rangeFilter.ElementType) ?? rangeFilter.ElementType;
-                if (!targetType.IsAssignableFrom(elementType))
-                {
-                    throw CreateIncompatibleException(sourceValue, modelPropertyType);
-                }
-
-                return;
-            }
-
-            case IListFilter listFilter:
-            {
-                var elementType = Nullable.GetUnderlyingType(listFilter.ElementType) ?? listFilter.ElementType;
-                if (!targetType.IsAssignableFrom(elementType))
-                {
-                    throw CreateIncompatibleException(sourceValue, modelPropertyType);
-                }
-
-                return;
-            }
-
-            case IFilter:
-                // Custom user filters skip strict structural checks so custom handlers work freely.
-                return;
-
-            case IEnumerable enumerable when sourceValue is not string:
-            {
-                if (TryGetEnumerableElementType(sourceValue.GetType(), out var elementType))
-                {
-                    var unwrappedElementType = Nullable.GetUnderlyingType(elementType) ?? elementType;
-                    if (!targetType.IsAssignableFrom(unwrappedElementType))
-                    {
-                        throw CreateIncompatibleException(sourceValue, modelPropertyType);
-                    }
-
-                    return;
-                }
-
-                var allowsNullElement = modelPropertyType.IsNullable();
-                foreach (var item in enumerable)
-                {
-                    if (item is null)
-                    {
-                        if (!allowsNullElement)
-                        {
-                            throw CreateIncompatibleException(sourceValue, modelPropertyType);
-                        }
-
-                        continue;
-                    }
-
-                    if (!targetType.IsAssignableFrom(item.GetType()))
-                    {
-                        throw CreateIncompatibleException(sourceValue, modelPropertyType);
-                    }
-                }
-
-                return;
-            }
-
-            default:
-            {
-                if (!targetType.IsAssignableFrom(sourceValue.GetType()))
-                {
-                    throw CreateIncompatibleException(sourceValue, modelPropertyType);
-                }
-
-                return;
-            }
-        }
-    }
+    protected static void CheckModelCompatibility(object sourceValue, Type modelPropertyType) =>
+        ReflectionHelper.CheckModelCompatibility(sourceValue, modelPropertyType);
 
     private static int GetTypeDepth(Type? type)
     {
@@ -326,37 +230,6 @@ public abstract class SpecificationBase<TModel, TFilter, TResult>
         }
 
         return depth;
-    }
-
-    private static InvalidOperationException CreateIncompatibleException(object sourceValue, Type modelPropertyType) =>
-        new(
-            $"Filter value type '{sourceValue.GetType().Name}' is incompatible with model property type '{modelPropertyType.Name}'.");
-
-    private static bool TryGetEnumerableElementType(Type enumerableType, [NotNullWhen(true)] out Type? elementType)
-    {
-        if (enumerableType.IsArray)
-        {
-            elementType = enumerableType.GetElementType()!;
-            return true;
-        }
-
-        if (enumerableType.IsGenericType && enumerableType.GetGenericTypeDefinition() == typeof(IEnumerable<>))
-        {
-            elementType = enumerableType.GetGenericArguments()[0];
-            return true;
-        }
-
-        foreach (var iface in enumerableType.GetInterfaces())
-        {
-            if (iface.IsGenericType && iface.GetGenericTypeDefinition() == typeof(IEnumerable<>))
-            {
-                elementType = iface.GetGenericArguments()[0];
-                return true;
-            }
-        }
-
-        elementType = null;
-        return false;
     }
 
     private void RegisterExplicitHandler(PropertyInfo member, LambdaExpression filterProp, FilterPropertyHandler handler)

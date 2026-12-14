@@ -22,6 +22,11 @@ public partial class ListFilterHandler : IFilterHandler
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(next);
 
+        if (context.ModelProperty is not null && context.FilterPropertyValue is not null)
+        {
+            ReflectionHelper.CheckModelCompatibility(context.FilterPropertyValue, context.ModelProperty.PropertyType);
+        }
+
         var ret = GetExpression(context);
         if (ret != null)
         {
@@ -49,14 +54,16 @@ public partial class ListFilterHandler : IFilterHandler
             return null;
         }
 
-        if (!value.Cast<object?>().Any())
+        var targetType = propAccessor.Body.Type;
+        var typedArray = EnumerableFilterHandler.ConvertToTypedArray(value, targetType);
+        if (typedArray.Length == 0)
         {
             return value.IsInverted
-                ? static _ => true
+                ? null
                 : static _ => false;
         }
 
-        var body = EnumerableFilterHandler.GetExpression<TModel>(context).Body;
+        var body = EnumerableFilterHandler.BuildContainsExpression<TModel>(propAccessor, typedArray, targetType).Body;
 
         if (value.IsInverted)
         {

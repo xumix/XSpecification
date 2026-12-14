@@ -30,6 +30,11 @@ public partial class EnumerableFilterHandler : IFilterHandler
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(next);
 
+        if (context.ModelProperty is not null && context.FilterPropertyValue is not null)
+        {
+            ReflectionHelper.CheckModelCompatibility(context.FilterPropertyValue, context.ModelProperty.PropertyType);
+        }
+
         var ret = GetExpression<TModel>(context);
         LogCreatedEnumerableExpressionExpression(ret.Body);
         context.And(ret);
@@ -58,17 +63,24 @@ public partial class EnumerableFilterHandler : IFilterHandler
             return static _ => false;
         }
 
+        return BuildContainsExpression<TModel>(propAccessor, typedArray, targetType);
+    }
+
+    internal static Expression<Func<TModel, bool>> BuildContainsExpression<TModel>(
+        LambdaExpression propAccessor,
+        Array typedArray,
+        Type targetType)
+    {
         var constant =
             ExpressionExtensions.CreateClosure(typedArray, typeof(IEnumerable<>).MakeGenericType(targetType));
 
         Expression body =
             Expression.Call(ContainsMethod.MakeGenericMethod(targetType), constant, propAccessor.Body);
 
-        var lam = (Expression<Func<TModel, bool>>)Expression.Lambda(body, propAccessor.Parameters);
-        return lam;
+        return (Expression<Func<TModel, bool>>)Expression.Lambda(body, propAccessor.Parameters);
     }
 
-    private static Array ConvertToTypedArray(IEnumerable enumerable, Type targetType)
+    internal static Array ConvertToTypedArray(IEnumerable enumerable, Type targetType)
     {
         var items = new List<object?>();
         var underlyingType = Nullable.GetUnderlyingType(targetType) ?? targetType;

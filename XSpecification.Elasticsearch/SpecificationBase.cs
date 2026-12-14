@@ -83,8 +83,8 @@ public abstract class SpecificationBase<TModel, TFilter>
     {
         ArgumentNullException.ThrowIfNull(modelProp);
 
-        var fieldName = GetIndexFieldName<TModelProp>(modelProp);
-        _fieldOptions[fieldName] = new ElasticFieldOptions(isFullText, boost, disableScoring);
+        var fieldKey = GetClrPropertyPath(modelProp);
+        _fieldOptions[fieldKey] = new ElasticFieldOptions(isFullText, boost, disableScoring);
     }
 
     protected virtual Query? CreateQueryFromFilterProperty<TProperty>(
@@ -117,10 +117,9 @@ public abstract class SpecificationBase<TModel, TFilter>
         try
         {
             var modelProperty = ReflectionHelper.GetPropertyInfo(modelProp);
-            CheckModelCompatibility(sourceValue, modelProperty.PropertyType);
 
             var indexFieldName = GetIndexFieldName<TProperty>(modelProp);
-            _fieldOptions.TryGetValue(indexFieldName, out var fieldOptions);
+            _fieldOptions.TryGetValue(GetClrPropertyPath(modelProp), out var fieldOptions);
 
             var isFullText = fieldOptions?.IsFullText ?? false;
             var disableScoring = fieldOptions?.DisableScoring
@@ -176,5 +175,16 @@ public abstract class SpecificationBase<TModel, TFilter>
     {
         ArgumentNullException.ThrowIfNull(filter);
         return CreateFilterQuery((TFilter)filter);
+    }
+
+    private static string GetClrPropertyPath<TProp>(Expression<Func<TModel, TProp>> modelProp)
+    {
+        var parts = modelProp.GetPropertyPathParts();
+        if (parts is null || parts.Length == 0)
+        {
+            throw new InvalidOperationException($"No member path found in expression '{modelProp}'.");
+        }
+
+        return string.Join(".", parts);
     }
 }

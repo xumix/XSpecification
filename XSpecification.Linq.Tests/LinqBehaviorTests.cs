@@ -224,6 +224,13 @@ public class LinqBehaviorTests
         AssertMatches(new BehaviorFilter { IntList = new ListFilter<int>() }, AllIds);
         AssertMatches(new BehaviorFilter { IntList = new ListFilter<int>(Array.Empty<int>()) }, []);
         AssertMatches(new BehaviorFilter { IntList = new ListFilter<int>(Array.Empty<int>()) { IsInverted = true } }, AllIds);
+        var invertedEmptyCombined = _spec.CreateFilterExpression(new BehaviorFilter
+        {
+            Id = 3,
+            IntList = new ListFilter<int>(Array.Empty<int>()) { IsInverted = true },
+        });
+        invertedEmptyCombined.Body.NodeType.Should().Be(ExpressionType.Equal, "empty inverted ListFilter should emit no redundant 'true &&' node");
+        AssertExpressionMatches(invertedEmptyCombined, [3]);
         AssertMatches(new BehaviorFilter { IntList = new ListFilter<int> { IsNotNull = true } }, AllIds);
         AssertMatches(new BehaviorFilter { NullableIntList = new ListFilter<int> { IsNull = true } }, [3, 7]);
         AssertMatches(new BehaviorFilter { NullableIntList = new ListFilter<int> { IsNotNull = true } }, [1, 2, 4, 5, 6, 8]);
@@ -383,6 +390,37 @@ public class LinqBehaviorTests
         {
             result.Should().Equal(1, 5);
         }
+    }
+
+    [Test]
+    public void Custom_Handler_Before_ConstantFilterHandler_Handles_NonIFilter_Type_Mismatch_And_Enum_Collections_Work()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging(c => c.AddDebug());
+        services.AddLinqSpecification(cfg =>
+        {
+            cfg.AddSpecification<CustomDateOnlyAndEnumSpec>();
+            cfg.FilterHandlers.AddBefore<XSpecification.Linq.Handlers.ConstantFilterHandler>(typeof(DateOnlyToDateTimeLinqHandler));
+        });
+
+        using var provider = services.BuildServiceProvider();
+        var spec = provider.GetRequiredService<CustomDateOnlyAndEnumSpec>();
+
+        var rows = new[]
+        {
+            new EnumAndDateModel { Id = 1, CreatedAt = new DateTime(2024, 5, 1, 10, 0, 0), Status = SampleStatus.Active },
+            new EnumAndDateModel { Id = 2, CreatedAt = new DateTime(2024, 5, 2, 14, 0, 0), Status = SampleStatus.Pending },
+            new EnumAndDateModel { Id = 3, CreatedAt = new DateTime(2024, 5, 1, 23, 0, 0), Status = SampleStatus.Inactive },
+        };
+
+        var dateExpr = spec.CreateFilterExpression(new EnumAndDateFilter { CreatedDate = new DateOnly(2024, 5, 1) });
+        rows.AsQueryable().Where(dateExpr).Select(r => r.Id).Should().Equal(1, 3);
+
+        var intEnumExpr = spec.CreateFilterExpression(new EnumAndDateFilter { StatusInts = [1, 2] });
+        rows.AsQueryable().Where(intEnumExpr).Select(r => r.Id).Should().Equal(1, 2);
+
+        var strEnumExpr = spec.CreateFilterExpression(new EnumAndDateFilter { StatusNames = new ListFilter<string>("Active") });
+        rows.AsQueryable().Where(strEnumExpr).Select(r => r.Id).Should().Equal(1);
     }
 
     private void AssertMatches(BehaviorFilter filter, int[] expectedIds)
@@ -667,6 +705,62 @@ public class LinqBehaviorTests
         {
             HasInvocation = true;
             return base.VisitInvocation(node);
+        }
+    }
+
+    public enum SampleStatus
+    {
+        Inactive = 0,
+        Pending = 1,
+        Active = 2,
+    }
+
+    public sealed class EnumAndDateModel
+    {
+        public int Id { get; set; }
+
+        public DateTime CreatedAt { get; set; }
+
+        public SampleStatus Status { get; set; }
+    }
+
+    public sealed class EnumAndDateFilter
+    {
+        public DateOnly? CreatedDate { get; set; }
+
+        public int[]? StatusInts { get; set; }
+
+        public ListFilter<string>? StatusNames { get; set; }
+    }
+
+    public sealed class CustomDateOnlyAndEnumSpec : SpecificationBase<EnumAndDateModel, EnumAndDateFilter>
+    {
+        public CustomDateOnlyAndEnumSpec(
+            ILogger<CustomDateOnlyAndEnumSpec> logger,
+            LinqSpecificationConfiguration configuration,
+            IFilterHandlerPipeline<EnumAndDateModel> handlerPipeline)
+            : base(logger, configuration, handlerPipeline)
+        {
+            HandleField(f => f.CreatedDate, m => m.CreatedAt);
+            HandleField(f => f.StatusInts, m => m.Status);
+            HandleField(f => f.StatusNames, m => m.Status);
+        }
+    }
+
+    public sealed class DateOnlyToDateTimeLinqHandler : XSpecification.Linq.Handlers.IFilterHandler
+    {
+        public bool CanHandle<TModel>(LinqFilterContext<TModel> context) =>
+            context.FilterPropertyValue is DateOnly && context.ModelProperty?.PropertyType == typeof(DateTime);
+
+        public void Handle<TModel>(LinqFilterContext<TModel> context, Action<LinqFilterContext<TModel>> next)
+        {
+            var date = (DateOnly)context.FilterPropertyValue!;
+            var start = date.ToDateTime(TimeOnly.MinValue);
+            var end = start.AddDays(1);
+            var prop = context.ModelPropertyExpression!;
+            var gte = Expression.GreaterThanOrEqual(prop.Body, Expression.Constant(start));
+            var lt = Expression.LessThan(prop.Body, Expression.Constant(end));
+            context.And((Expression<Func<TModel, bool>>)Expression.Lambda(Expression.AndAlso(gte, lt), prop.Parameters));
         }
     }
 }

@@ -26,6 +26,14 @@ public partial class EnumerableFilterHandler : IFilterHandler
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(next);
 
+        if (context.ModelProperty is not null && context.FilterPropertyValue is not null)
+        {
+            ReflectionHelper.CheckModelCompatibility(
+                context.FilterPropertyValue,
+                context.ModelProperty.PropertyType,
+                unwrapModelCollection: true);
+        }
+
         var query = BuildQuery(context);
         if (_logger.IsEnabled(LogLevel.Debug))
         {
@@ -50,31 +58,60 @@ public partial class EnumerableFilterHandler : IFilterHandler
         ArgumentNullException.ThrowIfNull(context);
 
         var enumerable = (IEnumerable)context.FilterPropertyValue!;
-        var values = ConvertToFieldValues(enumerable, context.ModelProperty?.PropertyType);
+        var (values, hasNull) = ExtractFieldValues(enumerable, context.ModelProperty?.PropertyType);
 
         if (values.Length == 0)
         {
-            return new MatchNoneQuery();
+            return hasNull
+                ? new BoolQuery { MustNot = new Query[] { new ExistsQuery(context.IndexFieldName) } }
+                : new MatchNoneQuery();
         }
 
         var boost = context.DisableScoring ? null : context.Boost;
+        var nonNullQuery = BuildNonNullQuery(context.IndexFieldName, values, boost);
+
+        if (!hasNull)
+        {
+            return nonNullQuery;
+        }
+
+        Query nullQuery = new BoolQuery
+        {
+            MustNot = new Query[] { new ExistsQuery(context.IndexFieldName) },
+        };
+
+        return new BoolQuery
+        {
+            Should = new[] { nonNullQuery, nullQuery },
+            MinimumShouldMatch = 1,
+        };
+    }
+
+    internal static Query BuildNonNullQuery(string fieldName, FieldValue[] values, float? boost)
+    {
         if (values.Length == 1)
         {
-            return new TermQuery(context.IndexFieldName, values[0])
+            return new TermQuery(fieldName, values[0])
             {
                 Boost = boost,
             };
         }
 
-        return new TermsQuery(context.IndexFieldName, new TermsQueryField(values))
+        return new TermsQuery(fieldName, new TermsQueryField(values))
         {
             Boost = boost,
         };
     }
 
-    private static FieldValue[] ConvertToFieldValues(IEnumerable enumerable, Type? targetType)
+    internal static (FieldValue[] Values, bool HasNull) ExtractFieldValues(IEnumerable enumerable, Type? targetType)
     {
+        if (targetType is not null && ReflectionHelper.TryGetEnumerableElementType(targetType, out var modelElementType))
+        {
+            targetType = modelElementType;
+        }
+
         var values = new List<FieldValue>();
+        var hasNull = false;
         var underlyingType = targetType is null ? null : Nullable.GetUnderlyingType(targetType) ?? targetType;
         var allowNull = targetType is null || targetType.IsNullable();
 
@@ -88,7 +125,7 @@ public partial class EnumerableFilterHandler : IFilterHandler
                         $"Cannot convert null element to non-nullable type '{targetType!.Name}'.");
                 }
 
-                values.Add(FieldValue.Null);
+                hasNull = true;
                 continue;
             }
 
@@ -111,7 +148,7 @@ public partial class EnumerableFilterHandler : IFilterHandler
             values.Add(FieldValueConverter.Convert(converted));
         }
 
-        return values.ToArray();
+        return (values.ToArray(), hasNull);
     }
 
     [LoggerMessage(LogLevel.Debug, "Created Enumerable query: {Query}")]
