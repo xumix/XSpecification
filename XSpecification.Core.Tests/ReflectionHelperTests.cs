@@ -43,6 +43,8 @@ public class ReflectionHelperTests
 
         private static string EchoStatic<T>(T value) => $"static:{typeof(T).Name}:{value}";
 
+        private string ZeroArgGeneric<T>() => $"zero:{typeof(T).Name}";
+
         public void Ambiguous<T>(T a)
         {
         }
@@ -135,6 +137,9 @@ public class ReflectionHelperTests
 
         ReflectionHelper.CallGenericMethod(target, "EchoStatic", typeof(string), "hi")
             .Should().Be("static:String:hi");
+
+        ReflectionHelper.CallGenericMethod(target, "ZeroArgGeneric", typeof(int), null!)
+            .Should().Be("zero:Int32");
 
         var nullAct = () => ReflectionHelper.CallGenericMethod(null!, "EchoInstance", typeof(int), 1);
         nullAct.Should().Throw<ArgumentNullException>();
