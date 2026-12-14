@@ -103,7 +103,13 @@ public class FilterHandlerCollectionTests
         enumerator.MoveNext().Should().BeTrue();
         enumerator.Current.Should().Be(typeof(HandlerA));
 
-        var viaNonGeneric = ((IEnumerable)collection).Cast<Type>().ToArray();
+        var viaNonGeneric = new List<object?>();
+        var nonGenericFromCollection = ((IEnumerable)collection).GetEnumerator();
+        while (nonGenericFromCollection.MoveNext())
+        {
+            viaNonGeneric.Add(nonGenericFromCollection.Current);
+        }
+
         viaNonGeneric.Should().Equal(typeof(HandlerA), typeof(HandlerB));
     }
 }

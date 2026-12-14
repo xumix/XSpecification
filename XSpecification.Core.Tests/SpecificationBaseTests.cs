@@ -148,6 +148,10 @@ public class SpecificationBaseTests
             .WithMessage($"*{nameof(TestFilter.Code)}*")
             .WithMessage($"*{nameof(TestFilter.Ignored)}*")
             .WithMessage("*are not mapped*");
+
+        // Second call exercises the compiler-cached lambda branch on UnmatchedProps.Select.
+        act.Should().Throw<InvalidOperationException>()
+            .WithMessage("*are not mapped*");
     }
 
     [Test]

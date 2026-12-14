@@ -1,3 +1,5 @@
+using System.Linq.Expressions;
+
 using FluentAssertions;
 
 using Microsoft.Extensions.DependencyInjection;
@@ -159,5 +161,25 @@ public class FilterHandlerPipelineBaseTests
         var act = () => pipeline.Execute(new TestContext());
 
         act.Should().Throw<InvalidOperationException>();
+    }
+
+    [Test]
+    public void Context_BaseProperties_GetAndSetValues()
+    {
+        var prop = typeof(TestContext).GetProperty(nameof(TestContext.Trace))!;
+        Expression<Func<TestContext, List<string>>> expr = c => c.Trace;
+
+        var context = new TestContext
+        {
+            FilterProperty = prop,
+            FilterPropertyValue = "value",
+            ModelProperty = prop,
+            ModelPropertyExpression = expr,
+        };
+
+        context.FilterProperty.Should().BeSameAs(prop);
+        context.FilterPropertyValue.Should().Be("value");
+        context.ModelProperty.Should().BeSameAs(prop);
+        context.ModelPropertyExpression.Should().BeSameAs(expr);
     }
 }

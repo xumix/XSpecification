@@ -203,11 +203,23 @@ public class ListFilterTests
     {
         var nullFilter = new ListFilter<int>();
         nullFilter.ToArray().Should().BeEmpty();
-        ((IEnumerable)nullFilter).Cast<int>().Should().BeEmpty();
+        CollectViaNonGenericEnumerator(nullFilter).Should().BeEmpty();
 
         var populated = new ListFilter<int>(5, 6);
         populated.ToArray().Should().Equal(5, 6);
-        ((IEnumerable)populated).Cast<int>().Should().Equal(5, 6);
+        CollectViaNonGenericEnumerator(populated).Should().Equal(5, 6);
+    }
+
+    private static List<object?> CollectViaNonGenericEnumerator(IEnumerable source)
+    {
+        var items = new List<object?>();
+        var enumerator = source.GetEnumerator();
+        while (enumerator.MoveNext())
+        {
+            items.Add(enumerator.Current);
+        }
+
+        return items;
     }
 
     [Test]
