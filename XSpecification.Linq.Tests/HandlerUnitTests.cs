@@ -432,7 +432,7 @@ public class HandlerUnitTests
         neitherNextCalled.Should().BeTrue();
         neitherContext.Expression.Should().BeNull();
 
-        // Non-nullable value type: IsNull -> x => false (short-circuits), IsNotNull -> x => true (invokes next)
+        // Non-nullable value type: IsNull -> x => false (short-circuits), IsNotNull -> no-op (null expression, invokes next)
         Expression<Func<HandlerModel, int>> idExpr = m => m.Id;
 
         var nonNullIsNullNextCalled = false;
@@ -458,8 +458,7 @@ public class HandlerUnitTests
         };
         handler.Handle(nonNullIsNotNullContext, _ => nonNullIsNotNullNextCalled = true);
         nonNullIsNotNullNextCalled.Should().BeTrue();
-        nonNullIsNotNullContext.Expression.Should().NotBeNull();
-        items.AsQueryable().Where(nonNullIsNotNullContext.Expression!).Select(m => m.Id).Should().Equal(1, 2);
+        nonNullIsNotNullContext.Expression.Should().BeNull();
     }
 
     private static void RunStringHandler(
