@@ -119,7 +119,11 @@ public sealed class ListFilter<T> : IListFilter, IReadOnlyCollection<T>
             throw new ArgumentNullException(nameof(values));
         }
 
-        Values ??= new List<T>();
+        if (Values == null)
+        {
+            return;
+        }
+
         foreach (var value in values)
         {
             Values.Remove(value);
@@ -133,6 +137,7 @@ public sealed class ListFilter<T> : IListFilter, IReadOnlyCollection<T>
 
     public void Reset()
     {
+        IsInverted = false;
         IsNotNull = false;
         IsNull = false;
         Values = null;
@@ -142,9 +147,10 @@ public sealed class ListFilter<T> : IListFilter, IReadOnlyCollection<T>
     {
         return new ListFilter<T>
         {
+            IsInverted = IsInverted,
             IsNotNull = IsNotNull,
             IsNull = IsNull,
-            Values = Values,
+            Values = Values != null ? new List<T>(Values) : null,
         };
     }
 

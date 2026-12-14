@@ -133,6 +133,8 @@ namespace XSpecification.Core
                 return type.GetElementType()!;
             }
 
+            var originalType = type;
+
             while (true)
             {
                 // Type is IEnumerable<T>
@@ -154,7 +156,7 @@ namespace XSpecification.Core
 
                 if (type.BaseType == null)
                 {
-                    return type;
+                    return originalType;
                 }
 
                 type = type.BaseType;

@@ -51,7 +51,7 @@ public class ListFilterTests
     [Test]
     public void EnumerableConstructor_WithEmptyCollection_IsNotEmptyAndHasValue()
     {
-        // Characterization: IsEmpty() checks only `Values == null`, so an empty non-null list reports IsEmpty() == false and HasValue() == true.
+        // By design: IsEmpty() checks `Values == null`, so an empty non-null list reports IsEmpty() == false and HasValue() == true.
         var filter = new ListFilter<int>(Array.Empty<int>().AsEnumerable());
 
         filter.Values.Should().NotBeNull().And.BeEmpty();
@@ -127,16 +127,17 @@ public class ListFilterTests
     }
 
     [Test]
-    public void Remove_ThrowsOnNull_InitializesWhenNull_AndRemovesMatchingItems()
+    public void Remove_ThrowsOnNull_KeepsNullWhenValuesNull_AndRemovesMatchingItems()
     {
         var filter = new ListFilter<int>();
 
         var act = () => filter.Remove(null!);
         act.Should().Throw<ArgumentNullException>();
 
-        // Characterization: Remove initializes Values to an empty List<T> when it was null.
         filter.Remove(99);
-        filter.Values.Should().NotBeNull().And.BeEmpty();
+        filter.Values.Should().BeNull();
+        filter.IsEmpty().Should().BeTrue();
+        filter.HasValue().Should().BeFalse();
 
         filter.Add(1, 2, 3, 2);
         filter.Remove(2, 99);
@@ -157,9 +158,8 @@ public class ListFilterTests
     }
 
     [Test]
-    public void Reset_ClearsNullFlagsAndValues_ButLeavesIsInvertedUnchanged()
+    public void Reset_ClearsNullFlagsValuesAndIsInverted()
     {
-        // Characterization: ListFilter<T>.Reset() does NOT reset IsInverted.
         var filter = new ListFilter<int>(1, 2)
         {
             IsNull = true,
@@ -171,13 +171,12 @@ public class ListFilterTests
         filter.Values.Should().BeNull();
         filter.IsNull.Should().BeFalse();
         filter.IsNotNull.Should().BeFalse();
-        filter.IsInverted.Should().BeTrue();
+        filter.IsInverted.Should().BeFalse();
     }
 
     [Test]
-    public void Clone_CopiesNullFlagsAndShallowValuesReference_WithoutIsInverted()
+    public void Clone_CopiesAllFlagsAndDeepCopiesValuesList()
     {
-        // Characterization: ListFilter<T>.Clone() does NOT copy IsInverted and shares the same Values list reference.
         var original = new ListFilter<int>(1, 2)
         {
             IsNotNull = true,
@@ -190,12 +189,18 @@ public class ListFilterTests
         typedClone.Should().NotBeSameAs(original);
         typedClone.IsNotNull.Should().BeTrue();
         typedClone.IsNull.Should().BeFalse();
-        typedClone.Values.Should().BeSameAs(original.Values);
-        typedClone.IsInverted.Should().BeFalse();
+        typedClone.IsInverted.Should().BeTrue();
+        typedClone.Values.Should().NotBeSameAs(original.Values).And.Equal(1, 2);
+
+        typedClone.Values!.Add(99);
+        original.Values.Should().Equal(1, 2);
 
         ifaceClone.IsNotNull.Should().BeTrue();
-        ifaceClone.Values.Should().BeSameAs(original.Values);
-        ifaceClone.IsInverted.Should().BeFalse();
+        ifaceClone.IsInverted.Should().BeTrue();
+        ifaceClone.Values.Should().NotBeSameAs(original.Values).And.Equal(1, 2);
+
+        var nullClone = new ListFilter<int>().Clone();
+        nullClone.Values.Should().BeNull();
     }
 
     [Test]

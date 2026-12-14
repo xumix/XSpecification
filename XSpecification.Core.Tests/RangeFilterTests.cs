@@ -69,9 +69,8 @@ public class RangeFilterTests
     }
 
     [Test]
-    public void Clone_CopiesFieldsExceptIsExclusive()
+    public void Clone_CopiesAllFieldsIncludingIsExclusive()
     {
-        // Characterization: RangeFilter<T>.Clone() does NOT copy IsExclusive.
         var original = new RangeFilter<int>
         {
             Start = 1,
@@ -89,13 +88,12 @@ public class RangeFilterTests
         clone.IsNotNull.Should().BeTrue();
         clone.IsNull.Should().BeFalse();
         clone.UseStartAsEquals.Should().BeTrue();
-        clone.IsExclusive.Should().BeFalse();
+        clone.IsExclusive.Should().BeTrue();
     }
 
     [Test]
-    public void Reset_ClearsFieldsExceptIsExclusive()
+    public void Reset_ClearsAllFieldsIncludingIsExclusive()
     {
-        // Characterization: RangeFilter<T>.Reset() does NOT reset IsExclusive.
         var filter = new RangeFilter<int>
         {
             Start = 1,
@@ -112,7 +110,7 @@ public class RangeFilterTests
         filter.IsNull.Should().BeFalse();
         filter.IsNotNull.Should().BeFalse();
         filter.UseStartAsEquals.Should().BeFalse();
-        filter.IsExclusive.Should().BeTrue();
+        filter.IsExclusive.Should().BeFalse();
     }
 
     [Test]

@@ -80,12 +80,13 @@ public abstract class SpecificationBase<TModel, TFilter, TResult>
         FilterPropertyHandler handler)
     {
         var member = ReflectionHelper.GetPropertyInfo(filterProp);
-        if (!UnmatchedProps.Remove(member.Name))
+        if (ExplicitHandlers.ContainsKey(member.Name))
         {
             throw new InvalidOperationException(
                 $"Unable add filter field handler: {filterProp}, property already handled");
         }
 
+        UnmatchedProps.Remove(member.Name);
         ExplicitHandlers[member.Name] = handler;
     }
 
@@ -94,16 +95,13 @@ public abstract class SpecificationBase<TModel, TFilter, TResult>
         Expression<Func<TModel, TModelProp>> entityProp)
     {
         var member = ReflectionHelper.GetPropertyInfo(filterProp);
-        try
+        if (ExplicitHandlers.ContainsKey(member.Name))
         {
-            UnmatchedProps.Remove(member.Name);
+            throw new InvalidOperationException(
+                $"Unable add filter field handler: {filterProp}, property already handled");
         }
-        catch (Exception e)
-        {
-            throw new AggregateException(
-                $"Unable add filter field handler: {filterProp}, property already handled",
-                e);
-        }
+
+        UnmatchedProps.Remove(member.Name);
 
         var valueGetter = filterProp.Compile();
         ExplicitHandlers[member.Name] = (prop, filter) =>
@@ -170,8 +168,11 @@ public abstract class SpecificationBase<TModel, TFilter, TResult>
 
     protected static void CheckTypeCompatibility(object sourceValue, Type propType)
     {
+        var underlyingPropType = Nullable.GetUnderlyingType(propType) ?? propType;
         if (!propType.IsInstanceOfType(sourceValue)
-            && !(sourceValue is IEnumerable && propType.GetGenericElementType().IsInstanceOfType(sourceValue)))
+            && !(sourceValue is IEnumerable
+                && sourceValue is not string
+                && underlyingPropType.IsAssignableFrom(sourceValue.GetType().GetGenericElementType())))
         {
             throw new InvalidOperationException(string.Format(
                 "Filter property type: '{0}' does not match with source value type: '{1}'",

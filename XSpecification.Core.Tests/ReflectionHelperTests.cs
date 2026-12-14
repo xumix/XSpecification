@@ -158,9 +158,7 @@ public class ReflectionHelperTests
         typeof(IEnumerable<string>).GetGenericElementType().Should().Be(typeof(string));
         typeof(List<Guid>).GetGenericElementType().Should().Be(typeof(Guid));
         typeof(CustomList).GetGenericElementType().Should().Be(typeof(decimal));
-        // Characterization: GetGenericElementType mutates `type = type.BaseType` in a loop until BaseType == null,
-        // so non-enumerable types walk up to typeof(object) (or self for interfaces/object).
-        typeof(int).GetGenericElementType().Should().Be(typeof(object));
+        typeof(int).GetGenericElementType().Should().Be(typeof(int));
         typeof(object).GetGenericElementType().Should().Be(typeof(object));
     }
 }

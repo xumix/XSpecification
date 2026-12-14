@@ -83,6 +83,7 @@ public class RangeFilter<T> : ICloneable, IRangeFilter
         {
             Start = Start,
             End = End,
+            IsExclusive = IsExclusive,
             IsNotNull = IsNotNull,
             IsNull = IsNull,
             UseStartAsEquals = UseStartAsEquals,
@@ -104,6 +105,7 @@ public class RangeFilter<T> : ICloneable, IRangeFilter
     {
         Start = null;
         End = null;
+        IsExclusive = false;
         IsNotNull = false;
         IsNull = false;
         UseStartAsEquals = false;

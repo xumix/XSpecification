@@ -155,39 +155,49 @@ public class SpecificationBaseTests
     }
 
     [Test]
-    public void HandleField_DelegateOverload_ThrowsWhenPropertyAlreadyHandledOrAutoMatched()
+    public void HandleField_DelegateOverload_AllowsOverridingAutoMatched_AndThrowsOnDuplicate()
     {
         var spec = new TestSpecification(configure: s =>
         {
             s.RegisterDelegate(f => f.Code, (_, _) => "first");
+            s.RegisterDelegate(f => f.Id, (_, f) => f.Id.HasValue ? $"override-id:{f.Id}" : null);
+            s.RegisterIgnore(f => f.Ignored);
+            s.RegisterIgnore(f => f.RawArray);
+            s.RegisterIgnore(f => f.ListFilterProp);
         });
 
         var duplicateAct = () => spec.RegisterDelegate(f => f.Code, (_, _) => "second");
         duplicateAct.Should().Throw<InvalidOperationException>()
             .WithMessage("*property already handled*");
 
-        // Auto-matched property is not in UnmatchedProps, so HandleField(delegate) throws.
-        var autoMatchedAct = () => spec.RegisterDelegate(f => f.Id, (_, _) => "override");
-        autoMatchedAct.Should().Throw<InvalidOperationException>()
+        var duplicateAutoMatchedAct = () => spec.RegisterDelegate(f => f.Id, (_, _) => "override-again");
+        duplicateAutoMatchedAct.Should().Throw<InvalidOperationException>()
             .WithMessage("*property already handled*");
+
+        spec.Execute(new TestFilter { Id = 7 }).Should().Be("override-id:7;first");
     }
 
     [Test]
-    public void HandleField_EntityPropOverload_SilentlyOverwritesWhenCalledTwice()
+    public void HandleField_EntityPropOverload_AllowsOverridingAutoMatched_AndThrowsOnDuplicate()
     {
-        // Characterization: HandleField(filterProp, entityProp) wraps List<string>.Remove in try/catch instead of checking its bool return,
-        // so calling it twice on the same property (or on an auto-matched property) silently overwrites the explicit handler.
         var spec = new TestSpecification(configure: s =>
         {
-            s.RegisterMapping(f => f.Code, m => m.Id);
             s.RegisterMapping(f => f.Code, m => m.TargetCode);
+            s.RegisterMapping(f => f.Id, m => m.TargetCode);
             s.RegisterIgnore(f => f.Ignored);
             s.RegisterIgnore(f => f.RawArray);
             s.RegisterIgnore(f => f.ListFilterProp);
         });
 
-        var result = spec.Execute(new TestFilter { Code = 5 });
-        result.Should().Be("Code->TargetCode:5");
+        var duplicateAct = () => spec.RegisterMapping(f => f.Code, m => m.Id);
+        duplicateAct.Should().Throw<InvalidOperationException>()
+            .WithMessage("*property already handled*");
+
+        var duplicateAutoMatchedAct = () => spec.RegisterMapping(f => f.Id, m => m.Id);
+        duplicateAutoMatchedAct.Should().Throw<InvalidOperationException>()
+            .WithMessage("*property already handled*");
+
+        spec.Execute(new TestFilter { Id = 5, Code = 9 }).Should().Be("Id->TargetCode:5;Code->TargetCode:9");
     }
 
     [Test]
@@ -220,10 +230,19 @@ public class SpecificationBaseTests
         var validEnumerableObject = () => TestSpecification.ExposeCheckTypeCompatibility(new[] { 1, 2 }, typeof(object));
         validEnumerableObject.Should().NotThrow();
 
-        // Characterization: string is IEnumerable and typeof(int).GetGenericElementType() walks up to typeof(object),
-        // so CheckTypeCompatibility("not-an-int", typeof(int)) unexpectedly does NOT throw.
+        var validEnumerableInt = () => TestSpecification.ExposeCheckTypeCompatibility(new[] { 1, 2 }, typeof(int));
+        validEnumerableInt.Should().NotThrow();
+
+        var validEnumerableNullableInt = () => TestSpecification.ExposeCheckTypeCompatibility(new[] { 1, 2 }, typeof(int?));
+        validEnumerableNullableInt.Should().NotThrow();
+
         var stringAgainstInt = () => TestSpecification.ExposeCheckTypeCompatibility("not-an-int", typeof(int));
-        stringAgainstInt.Should().NotThrow();
+        stringAgainstInt.Should().Throw<InvalidOperationException>()
+            .WithMessage("Filter property type: 'Int32' does not match with source value type: 'String'");
+
+        var stringArrayAgainstInt = () => TestSpecification.ExposeCheckTypeCompatibility(new[] { "a" }, typeof(int));
+        stringArrayAgainstInt.Should().Throw<InvalidOperationException>()
+            .WithMessage("Filter property type: 'Int32' does not match with source value type: 'String[]'");
 
         var mismatch = () => TestSpecification.ExposeCheckTypeCompatibility(123, typeof(string));
         mismatch.Should().Throw<InvalidOperationException>()
