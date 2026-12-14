@@ -59,7 +59,7 @@ public partial class EnumerableFilterHandler : IFilterHandler
         // Check if the property type is the same as the filter type
         var castedValue = enumerable.ToArray(propertyType);
         var constant =
-            ExpressionExtensions.CreateClousre(castedValue, typeof(IEnumerable<>).MakeGenericType(propertyType));
+            ExpressionExtensions.CreateClosure(castedValue, typeof(IEnumerable<>).MakeGenericType(propertyType));
 
         var containsMethod = TypeMethods[nameof(Enumerable.Contains)];
         Expression body =

@@ -66,8 +66,8 @@ public partial class RangeFilterHandler : IFilterHandler
             elementType = typeof(Nullable<>).MakeGenericType(elementType);
         }
 
-        var start = () => ExpressionExtensions.CreateClousre(rangeFilter.Start, elementType);
-        var end = () => ExpressionExtensions.CreateClousre(rangeFilter.End, elementType);
+        var start = () => ExpressionExtensions.CreateClosure(rangeFilter.Start, elementType);
+        var end = () => ExpressionExtensions.CreateClosure(rangeFilter.End, elementType);
 
         var more = () => rangeFilter.IsExclusive
             ? Expression.GreaterThan(memberBody, start())

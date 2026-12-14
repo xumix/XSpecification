@@ -23,7 +23,8 @@ public class LinqTestSpec : SpecificationBase<LinqTestModel, LinqTestFilter>
         {
             if (filter.Conditional)
             {
-                return CreateExpressionFromFilterProperty(prop, f => f.Name, filter.Conditional.ToString());
+                var expected = filter.Conditional.ToString();
+                return f => f.Name == expected;
             }
 
             if (!filter.Conditional && filter.Id == 312)

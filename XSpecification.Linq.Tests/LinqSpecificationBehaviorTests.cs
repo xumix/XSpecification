@@ -178,9 +178,9 @@ public class LinqSpecificationBehaviorTests
         AssertFilterMatchesBothInMemoryAndSqlite(new LinqTestFilter { ComplexName = new StringFilter { IsNull = true } }, 3);
         AssertFilterMatchesBothInMemoryAndSqlite(new LinqTestFilter { ComplexName = new StringFilter { IsNotNull = true } }, 1, 2, 4);
 
-        // Characterization: Inverted Contains negates (x.ComplexName != null && x.ComplexName.Contains("alpha")),
-        // so both in-memory and EF Core SQLite match non-matching strings AND null rows (Id 3 and 4).
-        AssertFilterMatchesBothInMemoryAndSqlite(new LinqTestFilter { ComplexName = new StringFilter("alpha") { Contains = true, IsInverted = true } }, 3, 4);
+        // Inverted Contains generates (x.ComplexName != null && !x.ComplexName.Contains("alpha")),
+        // so both in-memory and EF Core SQLite exclude matching rows AND null row 3.
+        AssertFilterMatchesBothInMemoryAndSqlite(new LinqTestFilter { ComplexName = new StringFilter("alpha") { Contains = true, IsInverted = true } }, 4);
     }
 
     [Test]
@@ -252,17 +252,17 @@ public class LinqSpecificationBehaviorTests
     }
 
     [Test]
-    public void RawArrayPropertyInDefaultPipeline_RunsConstantAndEnumerableHandlers_AndThrowsInvalidCastOnEvaluation()
+    public void RawArrayPropertyInDefaultPipeline_IsHandledByEnumerableFilterHandlerInMemoryAndSqlite()
     {
-        // Characterization: ConstantFilterHandler is registered before EnumerableFilterHandler and matches `is not IFilter`.
-        // It wraps the int[] closure in Expression.Convert(..., typeof(int)) (valid at tree-build time) and then calls next(context),
-        // so EnumerableFilterHandler also runs. Evaluating the combined predicate then throws InvalidCastException when unboxing int[] to int.
         var spec = _serviceProvider.GetRequiredService<RawArraySpec>();
 
-        var expr = spec.CreateFilterExpression(new RawArrayFilter { Id = new[] { 1, 2 } });
+        var expr = spec.CreateFilterExpression(new RawArrayFilter { Id = new[] { 1, 3 } });
 
-        var act = () => _seedData.AsQueryable().Where(expr).ToArray();
-        act.Should().Throw<InvalidCastException>();
+        var inMemoryIds = _seedData.AsQueryable().Where(expr).Select(x => x.Id).OrderBy(x => x).ToArray();
+        var sqliteIds = _dbContext.TestModels.Where(expr).Select(x => x.Id).OrderBy(x => x).ToArray();
+
+        inMemoryIds.Should().Equal(1, 3);
+        sqliteIds.Should().Equal(1, 3);
     }
 
     private sealed class RawArrayFilter

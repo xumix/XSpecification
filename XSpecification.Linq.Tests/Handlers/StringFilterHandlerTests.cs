@@ -75,10 +75,10 @@ public class StringFilterHandlerTests
         Run(handler, items, new StringFilter("alpha") { Contains = true, StartsWith = true, EndsWith = true }, new[] { 1, 2, 3 });
         Run(handler, items, new StringFilter("alpha") { StartsWith = true, EndsWith = true }, new[] { 1, 2 });
 
-        // Characterization: Inverted Contains/StartsWith/EndsWith negates (x.Name != null && x.Name.Op(...)), so null rows match.
-        Run(handler, items, new StringFilter("alpha") { Contains = true, IsInverted = true }, new[] { 4, 5 });
-        Run(handler, items, new StringFilter("alpha") { StartsWith = true, IsInverted = true }, new[] { 3, 4, 5 });
-        Run(handler, items, new StringFilter("alpha") { EndsWith = true, IsInverted = true }, new[] { 2, 4, 5 });
+        // Inverted Contains/StartsWith/EndsWith generate (x.Name != null && !x.Name.Op(...)), excluding null rows safely.
+        Run(handler, items, new StringFilter("alpha") { Contains = true, IsInverted = true }, new[] { 4 });
+        Run(handler, items, new StringFilter("alpha") { StartsWith = true, IsInverted = true }, new[] { 3, 4 });
+        Run(handler, items, new StringFilter("alpha") { EndsWith = true, IsInverted = true }, new[] { 2, 4 });
 
         // Direct invocation (bypassing NullableFilterHandler): IsNull / IsNotNull
         Run(handler, items, new StringFilter { IsNull = true }, new[] { 5 });

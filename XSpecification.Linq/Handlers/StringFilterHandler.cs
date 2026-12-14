@@ -72,7 +72,7 @@ public partial class StringFilterHandler : IFilterHandler
             _ => null
         };
 
-        var value = ExpressionExtensions.CreateClousre(filter.Value, typeof(string));
+        var value = ExpressionExtensions.CreateClosure(filter.Value, typeof(string));
         var memberBody = propAccessor.Body;
 
         Expression body;
@@ -84,16 +84,21 @@ public partial class StringFilterHandler : IFilterHandler
                 { IsNotNull: true } => Expression.NotEqual(memberBody, Expression.Constant(null)),
                 _ => Expression.Equal(memberBody, value)
             };
+
+            if (filter.IsInverted)
+            {
+                body = Expression.Not(body);
+            }
         }
         else
         {
-            body = Expression.NotEqual(memberBody, Expression.Constant(null)); // null check
-            body = Expression.AndAlso(body, Expression.Call(memberBody, method, value));
-        }
+            Expression call = Expression.Call(memberBody, method, value);
+            if (filter.IsInverted)
+            {
+                call = Expression.Not(call);
+            }
 
-        if (filter.IsInverted)
-        {
-            body = Expression.Not(body);
+            body = Expression.AndAlso(Expression.NotEqual(memberBody, Expression.Constant(null)), call);
         }
 
         return (Expression<Func<TModel, bool>>)Expression.Lambda(body, propAccessor.Parameters);

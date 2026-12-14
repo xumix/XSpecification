@@ -1,4 +1,5 @@
-﻿using System.Linq.Expressions;
+﻿using System.Collections;
+using System.Linq.Expressions;
 
 using Microsoft.Extensions.Logging;
 
@@ -31,7 +32,8 @@ public partial class ConstantFilterHandler : IFilterHandler
 
     public virtual bool CanHandle<TModel>(LinqFilterContext<TModel> context)
     {
-        return context.FilterPropertyValue is not IFilter;
+        return context.FilterPropertyValue is not IFilter
+            && (context.FilterPropertyValue is string || context.FilterPropertyValue is not IEnumerable);
     }
 
     protected internal static Expression<Func<TModel, bool>> GetExpression<TModel>(
@@ -39,7 +41,7 @@ public partial class ConstantFilterHandler : IFilterHandler
         LambdaExpression propAccessor,
         object? value)
     {
-        var valueExpr = ExpressionExtensions.CreateClousre(value, propAccessor.Body.Type);
+        var valueExpr = ExpressionExtensions.CreateClosure(value, propAccessor.Body.Type);
 
         var body = Expression.Equal(propAccessor.Body, valueExpr);
         var lam = (Expression<Func<TModel, bool>>)Expression.Lambda(body, propAccessor.Parameters);

@@ -58,8 +58,7 @@ public class ConstantFilterHandlerTests
         handler.CanHandle(new LinqFilterContext<Model> { FilterPropertyValue = "abc" }).Should().BeTrue();
         handler.CanHandle(new LinqFilterContext<Model> { FilterPropertyValue = DateTime.Today }).Should().BeTrue();
 
-        // Characterization: raw IEnumerable (e.g. int[]) is not IFilter, so ConstantFilterHandler.CanHandle returns true.
-        handler.CanHandle(new LinqFilterContext<Model> { FilterPropertyValue = new[] { 1, 2 } }).Should().BeTrue();
+        handler.CanHandle(new LinqFilterContext<Model> { FilterPropertyValue = new[] { 1, 2 } }).Should().BeFalse();
 
         handler.CanHandle(new LinqFilterContext<Model> { FilterPropertyValue = new ListFilter<int>(1) }).Should().BeFalse();
         handler.CanHandle(new LinqFilterContext<Model> { FilterPropertyValue = new StringFilter("a") }).Should().BeFalse();
