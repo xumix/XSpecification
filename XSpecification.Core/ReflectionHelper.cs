@@ -121,6 +121,8 @@ namespace XSpecification.Core
                 return type.GetElementType()!;
             }
 
+            var originalType = type;
+
             while (true)
             {
                 // Type is IEnumerable<T>
@@ -142,7 +144,7 @@ namespace XSpecification.Core
 
                 if (type.BaseType == null)
                 {
-                    return type;
+                    return originalType;
                 }
 
                 type = type.BaseType;
@@ -230,7 +232,7 @@ namespace XSpecification.Core
 
                 case IListFilter listFilter:
                 {
-                    if (!IsCompatibleCollectionElement(targetType, listFilter.ElementType))
+                    if (!IsCompatibleCollectionElement(targetType, listFilter.ElementType, modelPropertyType.IsNullable()))
                     {
                         throw CreateIncompatibleException(sourceValue, modelPropertyType);
                     }
@@ -244,9 +246,10 @@ namespace XSpecification.Core
 
                 case IEnumerable enumerable when sourceValue is not string:
                 {
+                    var allowsNullElement = modelPropertyType.IsNullable();
                     if (TryGetEnumerableElementType(sourceValue.GetType(), out var elementType))
                     {
-                        if (!IsCompatibleCollectionElement(targetType, elementType!))
+                        if (!IsCompatibleCollectionElement(targetType, elementType!, allowsNullElement))
                         {
                             throw CreateIncompatibleException(sourceValue, modelPropertyType);
                         }
@@ -254,7 +257,6 @@ namespace XSpecification.Core
                         return;
                     }
 
-                    var allowsNullElement = modelPropertyType.IsNullable();
                     foreach (var item in enumerable)
                     {
                         if (item is null)
@@ -267,7 +269,7 @@ namespace XSpecification.Core
                             continue;
                         }
 
-                        if (!IsCompatibleCollectionElement(targetType, item.GetType()))
+                        if (!IsCompatibleCollectionElement(targetType, item.GetType(), allowsNullElement))
                         {
                             throw CreateIncompatibleException(sourceValue, modelPropertyType);
                         }
@@ -288,9 +290,15 @@ namespace XSpecification.Core
             }
         }
 
-        private static bool IsCompatibleCollectionElement(Type targetType, Type elementType)
+        private static bool IsCompatibleCollectionElement(Type targetType, Type elementType, bool allowsNullElement)
         {
-            var unwrapped = Nullable.GetUnderlyingType(elementType) ?? elementType;
+            var underlying = Nullable.GetUnderlyingType(elementType);
+            if (underlying is not null && !allowsNullElement)
+            {
+                return false;
+            }
+
+            var unwrapped = underlying ?? elementType;
             if (targetType.IsAssignableFrom(unwrapped))
             {
                 return true;

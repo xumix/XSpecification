@@ -248,7 +248,8 @@ public class LinqBehaviorTests
         AssertMatches(new BehaviorFilter { IdRange = new RangeFilter<int> { Start = 6 } }, [6, 7, 8]);
         AssertMatches(new BehaviorFilter { IdRange = new RangeFilter<int> { End = 3 } }, [1, 2, 3]);
         AssertMatches(new BehaviorFilter { IdRange = new RangeFilter<int> { Start = 4, End = 6, UseStartAsEquals = true } }, [4]);
-        AssertMatches(new BehaviorFilter { IdRange = new RangeFilter<int> { Start = null, End = 5, UseStartAsEquals = true } }, [1, 2, 3, 4, 5]);
+        AssertMatches(new BehaviorFilter { IdRange = new RangeFilter<int> { Start = null, End = 5, UseStartAsEquals = true } }, []);
+        AssertMatches(new BehaviorFilter { NullableIntRange = new RangeFilter<int> { Start = null, End = 5, UseStartAsEquals = true } }, [3, 7]);
         AssertMatches(
             new BehaviorFilter { NullableDateRange = new RangeFilter<DateTime> { Start = new DateTime(2024, 1, 15), IsNotNull = true } },
             [4, 5, 7, 8]);
@@ -261,11 +262,11 @@ public class LinqBehaviorTests
         AssertMatches(new BehaviorFilter { Name = new StringFilter("abc") }, [1]);
         AssertMatches(new BehaviorFilter { Name = new StringFilter("abc") { IsInverted = true } }, [2, 3, 4, 5, 6, 7, 8]);
         AssertMatches(new BehaviorFilter { Name = new StringFilter("abc") { Contains = true } }, [1, 2, 3, 4]);
-        AssertMatches(new BehaviorFilter { Name = new StringFilter("abc") { Contains = true, IsInverted = true } }, [5, 6, 7, 8]);
+        AssertMatches(new BehaviorFilter { Name = new StringFilter("abc") { Contains = true, IsInverted = true } }, [5, 6, 8]);
         AssertMatches(new BehaviorFilter { Name = new StringFilter("abc") { StartsWith = true } }, [1, 2]);
-        AssertMatches(new BehaviorFilter { Name = new StringFilter("abc") { StartsWith = true, IsInverted = true } }, [3, 4, 5, 6, 7, 8]);
+        AssertMatches(new BehaviorFilter { Name = new StringFilter("abc") { StartsWith = true, IsInverted = true } }, [3, 4, 5, 6, 8]);
         AssertMatches(new BehaviorFilter { Name = new StringFilter("abc") { EndsWith = true } }, [1, 4]);
-        AssertMatches(new BehaviorFilter { Name = new StringFilter("abc") { EndsWith = true, IsInverted = true } }, [2, 3, 5, 6, 7, 8]);
+        AssertMatches(new BehaviorFilter { Name = new StringFilter("abc") { EndsWith = true, IsInverted = true } }, [2, 3, 5, 6, 8]);
         AssertMatches(new BehaviorFilter { Name = new StringFilter { IsNull = true } }, [7]);
         AssertMatches(new BehaviorFilter { Name = new StringFilter { IsNotNull = true } }, [1, 2, 3, 4, 5, 6, 8]);
         AssertMatches(new BehaviorFilter { Name = new StringFilter("abc") { IsNotNull = true } }, [1]);

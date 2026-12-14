@@ -84,16 +84,22 @@ public partial class StringFilterHandler : IFilterHandler
         if (method == null)
         {
             body = Expression.Equal(memberBody, value);
+            if (filter.IsInverted)
+            {
+                body = Expression.Not(body);
+            }
         }
         else
         {
-            body = Expression.NotEqual(memberBody, Expression.Constant(null, typeof(string)));
-            body = Expression.AndAlso(body, Expression.Call(memberBody, method, value));
-        }
+            Expression call = Expression.Call(memberBody, method, value);
+            if (filter.IsInverted)
+            {
+                call = Expression.Not(call);
+            }
 
-        if (filter.IsInverted)
-        {
-            body = Expression.Not(body);
+            body = Expression.AndAlso(
+                Expression.NotEqual(memberBody, Expression.Constant(null, typeof(string))),
+                call);
         }
 
         return (Expression<Func<TModel, bool>>)Expression.Lambda(body, propAccessor.Parameters);

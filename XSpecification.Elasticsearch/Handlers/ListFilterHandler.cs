@@ -59,40 +59,6 @@ public partial class ListFilterHandler : IFilterHandler
         return context.FilterPropertyValue is IListFilter;
     }
 
-    protected internal static Query? BuildQuery(QueryContext context)
-    {
-        ArgumentNullException.ThrowIfNull(context);
-
-        var listFilter = (IListFilter)context.FilterPropertyValue!;
-        if (listFilter.IsEmpty())
-        {
-            return null;
-        }
-
-        var queryContext = listFilter.IsInverted && context.Boost.HasValue && !context.DisableScoring
-            ? new QueryContext
-            {
-                IndexFieldName = context.IndexFieldName,
-                FilterProperty = context.FilterProperty,
-                FilterPropertyValue = context.FilterPropertyValue,
-                ModelProperty = context.ModelProperty,
-                ModelPropertyExpression = context.ModelPropertyExpression,
-                DisableScoring = true,
-                IsFullText = context.IsFullText,
-                Boost = null,
-            }
-            : context;
-
-        var query = EnumerableFilterHandler.BuildQuery(queryContext);
-        if (listFilter.IsInverted && query.MatchNone is not null)
-        {
-            // Negating an empty set matches everything, so emit no clause.
-            return null;
-        }
-
-        return query;
-    }
-
     private void HandleInverted(QueryContext context, IListFilter listFilter)
     {
         var (values, hasNull) = EnumerableFilterHandler.ExtractFieldValues(

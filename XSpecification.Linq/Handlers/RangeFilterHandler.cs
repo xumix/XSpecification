@@ -54,7 +54,7 @@ public partial class RangeFilterHandler : IFilterHandler
             return null;
         }
 
-        if (rangeFilter.UseStartAsEquals && rangeFilter.Start != null)
+        if (rangeFilter.UseStartAsEquals)
         {
             return ConstantFilterHandler.GetExpression<TModel>(
                 context.FilterProperty?.PropertyType ?? rangeFilter.GetType(),

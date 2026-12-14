@@ -87,10 +87,17 @@ public static class SpecificationCompositionExtensions
         var items = new List<Query>(results.Count);
         foreach (var query in results)
         {
-            if (query is not null && query.VariantName is not null)
+            if (query is null || query.VariantName is null)
             {
-                items.Add(query);
+                continue;
             }
+
+            if (query.MatchAll is not null)
+            {
+                return new MatchAllQuery();
+            }
+
+            items.Add(query);
         }
 
         if (items.Count == 0)

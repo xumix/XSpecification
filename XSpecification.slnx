@@ -17,6 +17,7 @@
     <File Path="README.md" />
   </Folder>
   <Project Path="XSpecification.Benchmarks/XSpecification.Benchmarks.csproj" />
+  <Project Path="XSpecification.Core.Tests/XSpecification.Core.Tests.csproj" />
   <Project Path="XSpecification.Core/XSpecification.Core.csproj" />
   <Project Path="XSpecification.Elastic.Tests/XSpecification.Elastic.Tests.csproj" />
   <Project Path="XSpecification.Elasticsearch/XSpecification.Elasticsearch.csproj" />

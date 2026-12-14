@@ -67,8 +67,13 @@ public partial class RangeFilterHandler : IFilterHandler
         var boost = context.DisableScoring ? null : context.Boost;
         var field = context.IndexFieldName;
 
-        if (rangeFilter.UseStartAsEquals && rangeFilter.Start is not null)
+        if (rangeFilter.UseStartAsEquals)
         {
+            if (rangeFilter.Start is null)
+            {
+                return null;
+            }
+
             return new TermQuery(field, FieldValueConverter.Convert(rangeFilter.Start))
             {
                 Boost = boost,

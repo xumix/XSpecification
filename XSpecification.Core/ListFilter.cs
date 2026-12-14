@@ -87,7 +87,11 @@ public sealed class ListFilter<T> : NullableFilterBase, IListFilter, IReadOnlyCo
             throw new ArgumentNullException(nameof(values));
         }
 
-        Values ??= new List<T>();
+        if (Values == null)
+        {
+            return;
+        }
+
         foreach (var value in values)
         {
             Values.Remove(value);

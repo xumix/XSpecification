@@ -204,7 +204,32 @@ registration through `HandleField`, `IgnoreField`, `OrGroup`, and `AndGroup`.
 - **`SpecificationCompositionExtensions.And` / `.Or`** — compose two LINQ or Elasticsearch
   specifications sharing the same `TModel` and `TFilter`.
 
-## 9. Quick checklist
+## 9. Additional behavioral & API differences (1.2 → 2.0)
+
+- **DI & pipeline lifecycle:**
+  - `ISpecification` is now registered as a `Singleton` (resolving the same instance as the concrete specification type) rather than `Transient`.
+  - `FilterHandlerPipelineBase` resolves all pipeline handlers once lazily on the first `Execute()` call instead of on every call. Register custom handlers as `Singleton` (avoid `Scoped`/`Transient` handlers).
+  - The `[Obsolete]` `IOptions<Options>` constructor on `Elasticsearch.SpecificationBase` only forwards `DisablePropertyAutoHandling` and always uses `DisableScoring = true`. Switch to `ElasticSpecificationConfiguration` to customize `DisableScoring`.
+- **`XSpecification.Core` API & helper changes:**
+  - `SpecificationBase.CreateFilterResult` validates unhandled properties fail-fast before invoking handlers and caches the validation result.
+  - `Core.SpecificationBase<TModel, TFilter, TResult>` adds a new `protected abstract CombineOr` method (only affects direct subclasses of `Core.SpecificationBase`).
+  - `ReflectionHelper.CallGenericMethod`, `SpecificationBase.GetPropertyFilterType`, and `SpecificationBase.CheckTypeCompatibility` were removed in favor of `ReflectionHelper.CheckModelCompatibility`, which is now invoked inside built-in handlers so custom handlers registered earlier can map cross-type properties.
+  - `IListFilter.Values` setter copies the supplied `IEnumerable` into a new `List<T>` (accepts arrays and non-generic sequences, no longer preserves reference identity).
+  - `RangeFilter<T>.ToString()` now includes `IsExclusive`.
+  - `FilterHandlerCollection.GetEnumerator()` delegates to `LinkedList<Type>.GetEnumerator()` (generic `IEnumerator<Type>.Current` returns `null` out-of-bounds instead of throwing).
+- **`XSpecification.Linq` handler nuances:**
+  - `ConstantFilterHandler` comparing a non-nullable value type against `null` returns `static _ => false` (preventing runtime `NullReferenceException` when `RangeFilterHandler` delegates `UseStartAsEquals = true` with `Start == null`); `NullableFilterHandler` on a non-nullable value type returns `static _ => false` for `IsNull = true` and `static _ => true` for `IsNotNull = true`.
+  - `StringFilterHandler` delegates `IsNull`/`IsNotNull` exclusively to `NullableFilterHandler` (only relevant if calling `StringFilterHandler` directly outside the default pipeline).
+  - `EnumerableFilterHandler.CanHandle` excludes all `IFilter` implementations (not only `IListFilter`).
+- **`XSpecification.Elasticsearch` query DSL nuances:**
+  - Empty filters return `MatchAllQuery` (`{"match_all":{}}`) instead of an empty/conditionless `QueryContainer` (`{}`).
+  - `RangeFilterHandler` with `UseStartAsEquals = true` and `Start == null` emits no clause (analogous to `ConstantFilterHandler` on `null`); integer bounds preserve 64-bit integer precision (instead of casting to `double`), and `DateTimeOffset` / `DateOnly` are supported.
+  - `NullableFilterHandler` (`IsNotNull`) wraps `ExistsQuery` in `bool.filter` even when `DisableScoring = false`.
+  - Empty collections (`[]`) emit `match_none` (or no clause when inverted) instead of verbatim `terms: []`; `null` elements in collections emit `exists` / `must_not: [exists]` clauses (and De Morgan's law when inverted).
+  - `Boost` is suppressed when `DisableScoring = true` across all built-in handlers.
+  - `QueryHelpers.GetPropertyPath(null)` throws `ArgumentNullException` instead of `InvalidOperationException`.
+
+## 10. Quick checklist
 
 - [ ] Target `net8.0` or `net10.0`.
 - [ ] Switch `IOptions<Options>` to `LinqSpecificationConfiguration` / `ElasticSpecificationConfiguration` in spec constructors (or rely temporarily on the `[Obsolete]` bridge).

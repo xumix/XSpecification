@@ -61,19 +61,6 @@ public partial class StringFilterHandler : IFilterHandler
         return context.FilterPropertyValue is StringFilter;
     }
 
-    internal static string EscapeWildcard(string value)
-    {
-        if (value.AsSpan().IndexOfAny('\\', '*', '?') < 0)
-        {
-            return value;
-        }
-
-        return value
-            .Replace("\\", "\\\\", StringComparison.Ordinal)
-            .Replace("*", "\\*", StringComparison.Ordinal)
-            .Replace("?", "\\?", StringComparison.Ordinal);
-    }
-
     protected internal static Query? BuildQuery(QueryContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
@@ -92,15 +79,15 @@ public partial class StringFilterHandler : IFilterHandler
         {
             { Contains: true } => context.IsFullText
                 ? new MatchQuery(field, value) { Boost = boost }
-                : new WildcardQuery(field) { Value = $"*{EscapeWildcard(value)}*", Boost = boost },
+                : new WildcardQuery(field) { Value = $"*{value}*", Boost = boost },
             { StartsWith: true } => new WildcardQuery(field)
             {
-                Value = $"{EscapeWildcard(value)}*",
+                Value = $"{value}*",
                 Boost = boost,
             },
             { EndsWith: true } => new WildcardQuery(field)
             {
-                Value = $"*{EscapeWildcard(value)}",
+                Value = $"*{value}",
                 Boost = boost,
             },
             _ => context.IsFullText

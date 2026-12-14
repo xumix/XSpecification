@@ -54,6 +54,11 @@ public partial class ConstantFilterHandler : IFilterHandler
         ArgumentNullException.ThrowIfNull(filterPropertyType);
         ArgumentNullException.ThrowIfNull(propAccessor);
 
+        if (value is null && !propAccessor.Body.Type.IsNullable())
+        {
+            return static _ => false;
+        }
+
         var valueExpr = ExpressionExtensions.CreateClosure(value, propAccessor.Body.Type);
 
         var body = Expression.Equal(propAccessor.Body, valueExpr);

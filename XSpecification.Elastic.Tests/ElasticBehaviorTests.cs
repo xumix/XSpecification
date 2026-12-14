@@ -751,24 +751,24 @@ public class ElasticBehaviorTests
         }))["bool"]!["filter"]).Should().ContainSingle().Subject;
         kwEnds["wildcard"]!["keywordText"]!["value"]!.GetValue<string>().Should().Be("*alpha");
 
-        // Wildcard escaping: \, *, ?
-        var escapedContains = AsClauses(ParseQuery(spec.CreateFilterQuery(new RichBehaviorFilter
+        // Wildcards (*, ?) are passed through verbatim so callers can supply wildcard patterns
+        var wildcardContains = AsClauses(ParseQuery(spec.CreateFilterQuery(new RichBehaviorFilter
         {
             KeywordText = new StringFilter(@"a*b?c\d") { Contains = true },
         }))["bool"]!["filter"]).Should().ContainSingle().Subject;
-        escapedContains["wildcard"]!["keywordText"]!["value"]!.GetValue<string>().Should().Be(@"*a\*b\?c\\d*");
+        wildcardContains["wildcard"]!["keywordText"]!["value"]!.GetValue<string>().Should().Be(@"*a*b?c\d*");
 
-        var escapedStarts = AsClauses(ParseQuery(spec.CreateFilterQuery(new RichBehaviorFilter
+        var wildcardStarts = AsClauses(ParseQuery(spec.CreateFilterQuery(new RichBehaviorFilter
         {
             KeywordText = new StringFilter(@"a*b?c\d") { StartsWith = true },
         }))["bool"]!["filter"]).Should().ContainSingle().Subject;
-        escapedStarts["wildcard"]!["keywordText"]!["value"]!.GetValue<string>().Should().Be(@"a\*b\?c\\d*");
+        wildcardStarts["wildcard"]!["keywordText"]!["value"]!.GetValue<string>().Should().Be(@"a*b?c\d*");
 
-        var escapedEnds = AsClauses(ParseQuery(spec.CreateFilterQuery(new RichBehaviorFilter
+        var wildcardEnds = AsClauses(ParseQuery(spec.CreateFilterQuery(new RichBehaviorFilter
         {
             KeywordText = new StringFilter(@"a*b?c\d") { EndsWith = true },
         }))["bool"]!["filter"]).Should().ContainSingle().Subject;
-        escapedEnds["wildcard"]!["keywordText"]!["value"]!.GetValue<string>().Should().Be(@"*a\*b\?c\\d");
+        wildcardEnds["wildcard"]!["keywordText"]!["value"]!.GetValue<string>().Should().Be(@"*a*b?c\d");
 
         // Full-text field (isFullText: true, boost: 3f) combined with Id = 1 -> bool.must with boost: 3
         var ftEqualBool = ParseQuery(spec.CreateFilterQuery(new RichBehaviorFilter
@@ -926,13 +926,11 @@ public class ElasticBehaviorTests
             }))["bool"]!["filter"]).Should().ContainSingle().Subject;
             startAsEquals["term"]!["intRange"]!["value"]!.GetValue<int>().Should().Be(4);
 
-            // UseStartAsEquals = true with Start = null, End = 5 -> lte: 5 (no crash)
-            var startAsEqualsNullStart = AsClauses(ParseQuery(spec.CreateFilterQuery(new RichBehaviorFilter
+            // UseStartAsEquals = true with Start = null, End = 5 -> no clause (analogous to ConstantFilterHandler on null)
+            ParseQuery(spec.CreateFilterQuery(new RichBehaviorFilter
             {
                 IntRange = new RangeFilter<int> { Start = null, End = 5, UseStartAsEquals = true },
-            }))["bool"]!["filter"]).Should().ContainSingle().Subject["range"]!["intRange"]!.AsObject();
-            startAsEqualsNullStart["lte"]!.GetValue<int>().Should().Be(5);
-            startAsEqualsNullStart.ContainsKey("gte").Should().BeFalse();
+            })).ContainsKey("match_all").Should().BeTrue();
 
             // Empty range -> match_all
             ParseQuery(spec.CreateFilterQuery(new RichBehaviorFilter
