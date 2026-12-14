@@ -169,10 +169,12 @@ public abstract class SpecificationBase<TModel, TFilter, TResult>
     protected static void CheckTypeCompatibility(object sourceValue, Type propType)
     {
         var underlyingPropType = Nullable.GetUnderlyingType(propType) ?? propType;
+        var elementType = sourceValue is IEnumerable and not string
+            ? sourceValue.GetType().GetGenericElementType()
+            : null;
         if (!propType.IsInstanceOfType(sourceValue)
-            && !(sourceValue is IEnumerable
-                && sourceValue is not string
-                && underlyingPropType.IsAssignableFrom(sourceValue.GetType().GetGenericElementType())))
+            && !(elementType != null
+                && (propType.IsAssignableFrom(elementType) || underlyingPropType.IsAssignableFrom(elementType))))
         {
             throw new InvalidOperationException(string.Format(
                 "Filter property type: '{0}' does not match with source value type: '{1}'",

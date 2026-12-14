@@ -236,6 +236,13 @@ public class SpecificationBaseTests
         var validEnumerableNullableInt = () => TestSpecification.ExposeCheckTypeCompatibility(new[] { 1, 2 }, typeof(int?));
         validEnumerableNullableInt.Should().NotThrow();
 
+        var validNullableElementArray = () => TestSpecification.ExposeCheckTypeCompatibility(new int?[] { 1, null }, typeof(int?));
+        validNullableElementArray.Should().NotThrow();
+
+        var nullableElementAgainstNonNullable = () => TestSpecification.ExposeCheckTypeCompatibility(new int?[] { 1, null }, typeof(int));
+        nullableElementAgainstNonNullable.Should().Throw<InvalidOperationException>()
+            .WithMessage("Filter property type: 'Int32' does not match with source value type: 'Nullable`1[]'");
+
         var stringAgainstInt = () => TestSpecification.ExposeCheckTypeCompatibility("not-an-int", typeof(int));
         stringAgainstInt.Should().Throw<InvalidOperationException>()
             .WithMessage("Filter property type: 'Int32' does not match with source value type: 'String'");

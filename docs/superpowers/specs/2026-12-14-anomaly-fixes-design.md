@@ -9,7 +9,7 @@ Fix the 11 confirmed bugs and behavioral anomalies cataloged in `docs/superpower
 | # | Target | Decision |
 |---|---|---|
 | 1 | `XSpecification.Core/ReflectionHelper.cs` | Save original `type` in `GetGenericElementType` and return it when `BaseType == null` instead of `typeof(object)`. |
-| 2 | `XSpecification.Core/SpecificationBase.cs` | In `CheckTypeCompatibility`, reject `string` against non-string types and check `(Nullable.GetUnderlyingType(propType) ?? propType).IsAssignableFrom(sourceValue.GetType().GetGenericElementType())` for non-string `IEnumerable`. |
+| 2 | `XSpecification.Core/SpecificationBase.cs` | In `CheckTypeCompatibility`, reject `string` against non-string types and check `propType.IsAssignableFrom(elementType) \|\| underlyingPropType.IsAssignableFrom(elementType)` for non-string `IEnumerable`. **Breaking change:** passing a transformed `sourceValue` whose type does not match `filterProp` (e.g. `string` for a `bool` `filterProp` as in the old `README.md` example) now throws `InvalidOperationException` as intended. |
 | 3 | `XSpecification.Linq` & `XSpecification.Elasticsearch` `ConstantFilterHandler.cs` | Return `false` from `CanHandle` for non-string `IEnumerable` so `EnumerableFilterHandler` handles raw collections cleanly. |
 | 4 | `ListFilter<T>.IsEmpty()` | **Intended** — no code change; update test comments & anomaly doc. |
 | 5 | `XSpecification.Core/ListFilter.cs` | `Reset()` clears `IsInverted`; `Clone()` copies `IsInverted` and creates a new `List<T>(Values)` copy when non-null. |
