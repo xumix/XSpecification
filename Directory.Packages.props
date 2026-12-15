@@ -17,7 +17,7 @@
 
   <ItemGroup Label="LINQ specification dependencies">
     <PackageVersion Include="Linq.Expression.Optimizer" Version="1.0.39" />
-    <PackageVersion Include="LinqKit.Core" Version="1.2.11" />
+    <PackageVersion Include="LinqKit.Core" Version="1.3.2" />
   </ItemGroup>
 
   <ItemGroup Label="Elasticsearch (NEST 7.x)">
