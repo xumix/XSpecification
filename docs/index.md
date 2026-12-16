@@ -1,46 +1,27 @@
-# XSpecification
+# Why XSpecification
 
-XSpecification is a small, opinionated implementation of the Specification pattern for .NET 8 / .NET 10.
+## The problem
 
-It lets you describe a query as a strongly-typed *filter* DTO and reuse the same specification model for two backends:
-
-- **LINQ** — produces `Expression<Func<TModel, bool>>` for `IQueryable<T>` (EF Core, in-memory, etc.) without `LinqKit`.
-- **Elasticsearch** — produces a flat `Elastic.Clients.Elasticsearch.QueryDsl.Query` for `Elastic.Clients.Elasticsearch` 9.x.
+Query endpoints start simple and quickly turn into repetitive conditional branching. Each new filter parameter adds another `if` check, null guard, and backend-specific query translation.
 
 ```csharp
-using Microsoft.Extensions.Logging;
-using XSpecification.Core;
-using XSpecification.Linq;
-using XSpecification.Linq.Pipeline;
-
-public sealed class OrderFilter
-{
-    public StringFilter Buyer { get; set; } = new();
-    public RangeFilter<DateTime> CreatedAt { get; set; } = new();
-    public ListFilter<int> StatusIn { get; set; } = new();
-    public BoolFilter IsPaid { get; set; } = new();
-}
-
-public sealed class OrderSpec : SpecificationBase<Order, OrderFilter>
-{
-    public OrderSpec(
-        ILogger<OrderSpec> logger,
-        LinqSpecificationConfiguration configuration,
-        IFilterHandlerPipeline<Order> pipeline)
-        : base(logger, configuration, pipeline)
-    {
-        HandleField(f => f.Buyer, m => m.BuyerName);
-        HandleField(f => f.StatusIn, m => m.Status);
-    }
-}
+--8<-- "LearnExamples.cs:problem_if_soup"
 ```
 
-## Why
+When an application queries both a relational database (LINQ / EF Core) and a search index (Elasticsearch), those filtering rules are written twice and drift apart.
 
-- Single canonical place to describe filtering rules — instead of a soup of `if (filter.X != null)` checks.
-- Consistent filter contract across LINQ and Elasticsearch backends.
-- Strong typing: filter properties are bound to model properties via expressions at compile time.
-- Performance: pipelines and compiled generic dispatchers are cached once for thread-safe reuse.
+## The solution
 
-Continue with [Getting started](getting-started.md) or read the
-[Migration guide](https://github.com/xumix/XSpecification/blob/master/MIGRATION.md) if you are upgrading from 1.x.
+XSpecification implements the Specification pattern for .NET 8 and .NET 10. You model query criteria once as a strongly typed **filter** class, bind its properties to a **model** in a **specification**, and execute the same contract on two **backends**:
+
+- **LINQ** (`XSpecification.Linq`): produces native `Expression<Func<TModel, bool>>` trees without `LinqKit` or `Expression.Invoke`.
+- **Elasticsearch** (`XSpecification.Elasticsearch`): produces flat `Elastic.Clients.Elasticsearch` 9.x `Query` DSL without `NEST` or `Newtonsoft.Json`.
+
+```csharp
+--8<-- "LearnExamples.cs:why_solution"
+```
+
+## What it unlocks
+
+- Need working code right away? Jump to the [LINQ quick start](quick-start/linq.md) or [Elasticsearch quick start](quick-start/elasticsearch.md).
+- Ready to learn the model from first principles? Continue to [Filters and specifications](learn/filters-and-specifications.md).
