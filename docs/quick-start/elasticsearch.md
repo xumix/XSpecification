@@ -18,7 +18,7 @@ Declare a [filter](../learn/filters-and-specifications.md#filters) using [`Strin
 
 ## 3. Define a specification
 
-Subclass [`SpecificationBase`](../reference/elasticsearch.md#SpecificationBase) with [`ElasticSpecificationConfiguration`](../reference/elasticsearch.md#ElasticSpecificationConfiguration) and [`IFilterHandlerPipeline`](../reference/elasticsearch.md#IFilterHandlerPipeline), then configure [Elasticsearch fields](../learn/backends.md#elasticsearch-backend).
+Subclass [`SpecificationBase`](../reference/elasticsearch.md#SpecificationBase) with [`ElasticSpecificationConfiguration`](../reference/elasticsearch.md#ElasticSpecificationConfiguration) and [`IFilterHandlerPipeline`](../reference/elasticsearch.md#IFilterHandlerPipeline), then configure [Elasticsearch fields](../learn/backends.md#elasticsearch-backend). Same-name properties (`Tier`) are wired automatically via [auto-handling](../learn/filters-and-specifications.md#auto-handling-and-strict-mode).
 
 ```csharp
 --8<-- "QuickStartElasticsearch.cs:spec"

@@ -17,6 +17,8 @@ XSpecification implements the Specification pattern for .NET 8 and .NET 10. You 
 - **LINQ** (`XSpecification.Linq`): produces native `Expression<Func<TModel, bool>>` trees without `LinqKit` or `Expression.Invoke`.
 - **Elasticsearch** (`XSpecification.Elasticsearch`): produces flat `Elastic.Clients.Elasticsearch` 9.x `Query` DSL without `NEST` or `Newtonsoft.Json`.
 
+Properties with the same name on the filter and model (such as `CreatedAt` and `IsPaid` below) are wired automatically via [auto-handling](learn/filters-and-specifications.md#auto-handling-and-strict-mode), so you only write mappings when names or shapes differ.
+
 ```csharp
 --8<-- "LearnExamples.cs:why_solution"
 ```

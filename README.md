@@ -61,9 +61,19 @@ Install `XSpecification.Linq`:
 dotnet add package XSpecification.Linq
 ```
 
-Define a filter using plain types and the canonical filter primitives:
+Define your model and filter using plain types and the canonical filter primitives:
 
 ```csharp
+public class LinqTestModel
+{
+    public int Id { get; set; }
+    public string Name { get; set; } = string.Empty;
+    public string Description { get; set; } = string.Empty;
+    public DateTime Date { get; set; }
+    public bool IsActive { get; set; }
+    public int UnmatchingProperty { get; set; }
+}
+
 public class LinqTestFilter
 {
     public int? Id { get; set; }
@@ -74,7 +84,7 @@ public class LinqTestFilter
     public ListFilter<int> ListId { get; set; } = new();
     public ListFilter<string> ListName { get; set; } = new();
     public BoolFilter IsActive { get; set; } = new();
-    public string? Explicit { get; set; }
+    public int? Explicit { get; set; }
     public bool Conditional { get; set; }
     public string? Ignored { get; set; }
 }
@@ -148,7 +158,7 @@ services.AddLinqSpecification(
     configure: c => c.DisablePropertyAutoHandling = true);
 ```
 
-Use the spec directly with EF Core or any `IQueryable<T>` (no `LinqKit` / `.AsExpandable()` required):
+Use the spec directly with EF Core or any `IQueryable<T>`:
 
 ```csharp
 var spec = serviceProvider.GetRequiredService<LinqTestSpec>();
@@ -159,6 +169,7 @@ var filter = new LinqTestFilter
     Name      = new StringFilter("complex") { Contains = true },
     Search    = new StringFilter("widget") { StartsWith = true },
     IsActive  = true,
+    Explicit  = 42,
     ListId    = new[] { 1, 2, 3 },
     ListName  = new ListFilter<string>("a", "b", "z") { IsInverted = true },
     RangeDate = new RangeFilter<DateTime> { Start = DateTime.Today, End = DateTime.Today.AddDays(1) },
@@ -173,9 +184,10 @@ SELECT ... FROM LinqTestModel
 WHERE Id = 123
   AND Name LIKE '%complex%'
   AND (Name LIKE 'widget%' OR Description LIKE 'widget%')
+  AND IsActive = 1
+  AND UnmatchingProperty = 42
   AND Id IN (1, 2, 3)
   AND Name NOT IN ('a', 'b', 'z')
-  AND IsActive = 1
   AND Date >= @rds AND Date <= @rde
   AND Id >= 0 AND Id <= 5
 */

@@ -18,7 +18,7 @@ Declare a [filter](../learn/filters-and-specifications.md#filters) using [filter
 
 ## 3. Define a specification
 
-Subclass [`SpecificationBase`](../reference/linq.md#SpecificationBase) and declare [explicit mappings](../learn/filters-and-specifications.md#mapping-filter-properties) with [`LinqSpecificationConfiguration`](../reference/linq.md#LinqSpecificationConfiguration) and [`IFilterHandlerPipeline`](../reference/linq.md#IFilterHandlerPipeline).
+Subclass [`SpecificationBase`](../reference/linq.md#SpecificationBase) and declare [explicit mappings](../learn/filters-and-specifications.md#mapping-filter-properties) with [`LinqSpecificationConfiguration`](../reference/linq.md#LinqSpecificationConfiguration) and [`IFilterHandlerPipeline`](../reference/linq.md#IFilterHandlerPipeline). Same-name properties (`IsVip`) are wired automatically via [auto-handling](../learn/filters-and-specifications.md#auto-handling-and-strict-mode).
 
 ```csharp
 --8<-- "QuickStartLinq.cs:spec"
