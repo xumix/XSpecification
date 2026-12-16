@@ -1,5 +1,4 @@
-﻿#nullable disable
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 
 namespace XSpecification.Linq.Tests;
 
@@ -17,5 +16,5 @@ public class TestContext : DbContext
         base.OnModelCreating(modelBuilder);
     }
 
-    public DbSet<LinqTestModel> TestModels { get; set; }
+    public DbSet<LinqTestModel> TestModels => Set<LinqTestModel>();
 }

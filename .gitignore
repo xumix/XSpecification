@@ -402,3 +402,5 @@ FodyWeavers.xsd
 # Local worktrees and agent scratch
 .worktrees/
 .superpowers/
+
+.agents/*

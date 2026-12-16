@@ -1,4 +1,6 @@
 using System.Collections;
+using System.Collections.Frozen;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq.Expressions;
 using System.Reflection;
 
@@ -8,15 +10,9 @@ namespace XSpecification.Core
     {
         public const BindingFlags CommonFlags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
 
-        private static readonly IDictionary<string, MethodInfo> TypeMethods =
+        private static readonly FrozenDictionary<string, MethodInfo> TypeMethods =
             new Dictionary<string, MethodInfo>
             {
-                {
-                    nameof(Enumerable.Contains), typeof(Enumerable)
-                                                 .GetMethods()
-                                                 .First(m => m.Name == nameof(Enumerable.Contains) &&
-                                                             m.GetParameters().Length == 2)
-                },
                 {
                     nameof(Enumerable.Cast), typeof(Enumerable)
                                              .GetMethods()
@@ -25,11 +21,11 @@ namespace XSpecification.Core
                 },
                 {
                     nameof(Enumerable.ToArray), typeof(Enumerable)
-                                             .GetMethods()
-                                             .First(m => m.Name == nameof(Enumerable.ToArray) &&
-                                                         m.GetParameters().Length == 1)
-                }
-            };
+                                                .GetMethods()
+                                                .First(m => m.Name == nameof(Enumerable.ToArray) &&
+                                                            m.GetParameters().Length == 1)
+                },
+            }.ToFrozenDictionary(StringComparer.Ordinal);
 
         public static Type? GetClosedOfOpenGeneric(this Type? toCheck, Type generic)
         {
@@ -68,7 +64,16 @@ namespace XSpecification.Core
             this TObject target,
             Expression<Func<TObject, TMember>> func)
         {
-            var res = func.Body is UnaryExpression unary ? unary.Operand : func.Body;
+            ArgumentNullException.ThrowIfNull(func);
+
+            var res = func.Body;
+            while (res is UnaryExpression
+                   {
+                       NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked or ExpressionType.TypeAs
+                   } unary)
+            {
+                res = unary.Operand;
+            }
 
             if (res is MemberExpression me)
             {
@@ -81,12 +86,13 @@ namespace XSpecification.Core
             }
 
             throw new ArgumentException(
-                "Невалидное выражение. Поддерживается только ображение к свойству и вызов метода.",
+                "Invalid expression. Only property access and method calls are supported.",
                 nameof(func));
         }
 
         public static bool IsNullable(this Type type)
         {
+            ArgumentNullException.ThrowIfNull(type);
             return !type.IsValueType || Nullable.GetUnderlyingType(type) != null;
         }
 
@@ -105,28 +111,10 @@ namespace XSpecification.Core
             return (IList)arrayMethod.MakeGenericMethod(type).Invoke(null, new object?[] { castedValue })!;
         }
 
-        public static object? CallGenericMethod(
-            object instance,
-            string methodName,
-            Type genericMethodArgs,
-            params object?[] args)
-        {
-            if (instance == null)
-            {
-                throw new ArgumentNullException(nameof(instance));
-            }
-
-            var mi = GetMethodInfo(instance.GetType(),
-                methodName,
-                CommonFlags | BindingFlags.Static,
-                true,
-                args?.Length ?? -1);
-            mi = mi.MakeGenericMethod(genericMethodArgs);
-            return mi.Invoke(instance, args);
-        }
-
         public static Type GetGenericElementType(this Type type)
         {
+            ArgumentNullException.ThrowIfNull(type);
+
             // Short-circuit for Array types
             if (typeof(Array).IsAssignableFrom(type))
             {
@@ -163,31 +151,169 @@ namespace XSpecification.Core
             }
         }
 
-        private static MethodInfo GetMethodInfo(
-            Type type,
-            string methodName,
-            BindingFlags flags,
-            bool generic = false,
-            int parametersCount = -1)
+        public static bool TryGetEnumerableElementType(Type enumerableType, [NotNullWhen(true)] out Type? elementType)
         {
-            var candidates = type.GetMethods(flags).Where(
-                                     a => a.Name == methodName && a.IsGenericMethodDefinition == generic
-                                           && (parametersCount == -1 || a.GetParameters().Length == parametersCount))
-                                 .ToArray();
+            ArgumentNullException.ThrowIfNull(enumerableType);
 
-            if (candidates.Length == 0)
+            if (enumerableType == typeof(string))
             {
-                throw new MissingMethodException(type.FullName, methodName);
+                elementType = null;
+                return false;
             }
 
-            if (candidates.Length > 1)
+            if (enumerableType.IsArray)
             {
-                throw new AmbiguousMatchException($"Ambigous methods {methodName} found in type {type.FullName}");
+                elementType = enumerableType.GetElementType()!;
+                return true;
             }
 
-            var pi = candidates.Single();
+            if (enumerableType.IsGenericType && enumerableType.GetGenericTypeDefinition() == typeof(IEnumerable<>))
+            {
+                elementType = enumerableType.GetGenericArguments()[0];
+                return true;
+            }
 
-            return pi;
+            foreach (var iface in enumerableType.GetInterfaces())
+            {
+                if (iface.IsGenericType && iface.GetGenericTypeDefinition() == typeof(IEnumerable<>))
+                {
+                    elementType = iface.GetGenericArguments()[0];
+                    return true;
+                }
+            }
+
+            elementType = null;
+            return false;
         }
+
+        public static void CheckModelCompatibility(
+            object sourceValue,
+            Type modelPropertyType,
+            bool unwrapModelCollection = false)
+        {
+            ArgumentNullException.ThrowIfNull(sourceValue);
+            ArgumentNullException.ThrowIfNull(modelPropertyType);
+
+            if (unwrapModelCollection && TryGetEnumerableElementType(modelPropertyType, out var modelElementType))
+            {
+                modelPropertyType = modelElementType!;
+            }
+
+            var targetType = Nullable.GetUnderlyingType(modelPropertyType) ?? modelPropertyType;
+
+            switch (sourceValue)
+            {
+                case StringFilter:
+                    if (targetType != typeof(string))
+                    {
+                        throw CreateIncompatibleException(sourceValue, modelPropertyType);
+                    }
+
+                    return;
+
+                case BoolFilter:
+                    if (targetType != typeof(bool))
+                    {
+                        throw CreateIncompatibleException(sourceValue, modelPropertyType);
+                    }
+
+                    return;
+
+                case IRangeFilter rangeFilter:
+                {
+                    var elementType = Nullable.GetUnderlyingType(rangeFilter.ElementType) ?? rangeFilter.ElementType;
+                    if (!targetType.IsAssignableFrom(elementType))
+                    {
+                        throw CreateIncompatibleException(sourceValue, modelPropertyType);
+                    }
+
+                    return;
+                }
+
+                case IListFilter listFilter:
+                {
+                    if (!IsCompatibleCollectionElement(targetType, listFilter.ElementType, modelPropertyType.IsNullable()))
+                    {
+                        throw CreateIncompatibleException(sourceValue, modelPropertyType);
+                    }
+
+                    return;
+                }
+
+                case IFilter:
+                    // Custom user filters skip strict structural checks so custom handlers work freely.
+                    return;
+
+                case IEnumerable enumerable when sourceValue is not string:
+                {
+                    var allowsNullElement = modelPropertyType.IsNullable();
+                    if (TryGetEnumerableElementType(sourceValue.GetType(), out var elementType))
+                    {
+                        if (!IsCompatibleCollectionElement(targetType, elementType!, allowsNullElement))
+                        {
+                            throw CreateIncompatibleException(sourceValue, modelPropertyType);
+                        }
+
+                        return;
+                    }
+
+                    foreach (var item in enumerable)
+                    {
+                        if (item is null)
+                        {
+                            if (!allowsNullElement)
+                            {
+                                throw CreateIncompatibleException(sourceValue, modelPropertyType);
+                            }
+
+                            continue;
+                        }
+
+                        if (!IsCompatibleCollectionElement(targetType, item.GetType(), allowsNullElement))
+                        {
+                            throw CreateIncompatibleException(sourceValue, modelPropertyType);
+                        }
+                    }
+
+                    return;
+                }
+
+                default:
+                {
+                    if (!targetType.IsAssignableFrom(sourceValue.GetType()))
+                    {
+                        throw CreateIncompatibleException(sourceValue, modelPropertyType);
+                    }
+
+                    return;
+                }
+            }
+        }
+
+        private static bool IsCompatibleCollectionElement(Type targetType, Type elementType, bool allowsNullElement)
+        {
+            var underlying = Nullable.GetUnderlyingType(elementType);
+            if (underlying is not null && !allowsNullElement)
+            {
+                return false;
+            }
+
+            var unwrapped = underlying ?? elementType;
+            if (targetType.IsAssignableFrom(unwrapped))
+            {
+                return true;
+            }
+
+            if (targetType.IsEnum)
+            {
+                return unwrapped == Enum.GetUnderlyingType(targetType) || unwrapped == typeof(string);
+            }
+
+            return false;
+        }
+
+        private static InvalidOperationException CreateIncompatibleException(object sourceValue, Type modelPropertyType) =>
+            new(
+                $"Filter value type '{sourceValue.GetType().Name}' is incompatible with model property type '{modelPropertyType.Name}'.");
     }
 }

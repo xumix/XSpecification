@@ -2,8 +2,6 @@ using FluentAssertions;
 
 using NUnit.Framework;
 
-using XSpecification.Core;
-
 namespace XSpecification.Core.Tests;
 
 [TestFixture]
@@ -122,10 +120,11 @@ public class RangeFilterTests
         {
             Start = 2,
             End = 8,
+            IsExclusive = true,
             UseStartAsEquals = true,
         };
 
         filter.ToString().Should().Be(
-            "Start: 2, End: 8, UseStartAsEquals: True, IsNull: False, IsNotNull: False, HasValue: True");
+            "Start: 2, End: 8, IsExclusive: True, UseStartAsEquals: True, IsNull: False, IsNotNull: False, HasValue: True");
     }
 }

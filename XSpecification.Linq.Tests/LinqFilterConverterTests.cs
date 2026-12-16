@@ -1,4 +1,3 @@
-#nullable disable
 using System;
 using System.Collections;
 using System.Linq;
@@ -9,9 +8,6 @@ using AutoFixture.Kernel;
 using FluentAssertions;
 
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Diagnostics;
-using Microsoft.EntityFrameworkCore.Infrastructure;
-using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -156,10 +152,7 @@ namespace XSpecification.Linq.Tests
 
             var filter = new LinqTestFilter();
 
-            Assert.That<Action>(() =>
-                {
-                    var expression = spec.CreateFilterExpression(filter);
-                },
+            Assert.That<Action>(() => { spec.CreateFilterExpression(filter); },
                 Throws.InstanceOf<InvalidOperationException>().And.Message.Contains(nameof(LinqTestFilter.Explicit)),
                 "Unhandled fields must throw");
         }
@@ -169,14 +162,14 @@ namespace XSpecification.Linq.Tests
         {
             var spec = _serviceProvider.GetRequiredService<IncompatibleLinqTestSpec>();
 
-            var filter = new IncompatibleLinqTestFilter { Incompatible = new ListFilter<int> { 1, 2 } };
+            var filter = new IncompatibleLinqTestFilter { Incompatible = [1, 2] };
 
             var act = () =>
             {
                 var expression = spec.CreateFilterExpression(filter);
             };
             act.Should().Throw<AggregateException>()
-               .WithMessage("*" + nameof(IncompatibleLinqTestFilter.Incompatible) + "*");
+               .Where(e => e.Message.Contains(nameof(IncompatibleLinqTestFilter.Incompatible)));
         }
 
         [Test]
@@ -186,8 +179,7 @@ namespace XSpecification.Linq.Tests
                 {
                     _serviceProvider.ValidateSpecifications();
                 },
-                Throws.InstanceOf<AggregateException>()
-                      .And.Message.Contains("are not mapped"));
+                Throws.InstanceOf<AggregateException>().And.Message.Contains("are not mapped"));
         }
     }
 }

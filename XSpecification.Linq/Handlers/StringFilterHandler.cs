@@ -1,4 +1,5 @@
-﻿using System.Linq.Expressions;
+﻿using System.Collections.Frozen;
+using System.Linq.Expressions;
 using System.Reflection;
 
 using Microsoft.Extensions.Logging;
@@ -10,9 +11,7 @@ namespace XSpecification.Linq.Handlers;
 
 public partial class StringFilterHandler : IFilterHandler
 {
-    private readonly ILogger<StringFilterHandler> _logger;
-
-    private static readonly IDictionary<string, MethodInfo> TypeMethods =
+    private static readonly FrozenDictionary<string, MethodInfo> TypeMethods =
         new Dictionary<string, MethodInfo>
         {
             {
@@ -23,7 +22,9 @@ public partial class StringFilterHandler : IFilterHandler
                 typeof(string).GetMethod(nameof(string.StartsWith), new[] { typeof(string) })!
             },
             { nameof(string.EndsWith), typeof(string).GetMethod(nameof(string.EndsWith), new[] { typeof(string) })! },
-        };
+        }.ToFrozenDictionary(StringComparer.Ordinal);
+
+    private readonly ILogger<StringFilterHandler> _logger;
 
     public StringFilterHandler(ILogger<StringFilterHandler> logger)
     {
@@ -33,12 +34,19 @@ public partial class StringFilterHandler : IFilterHandler
     /// <inheritdoc />
     public virtual void Handle<TModel>(LinqFilterContext<TModel> context, Action<LinqFilterContext<TModel>> next)
     {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(next);
+
+        if (context.ModelProperty is not null && context.FilterPropertyValue is not null)
+        {
+            ReflectionHelper.CheckModelCompatibility(context.FilterPropertyValue, context.ModelProperty.PropertyType);
+        }
+
         var ret = GetExpression(context);
-        if (ret != default)
+        if (ret != null)
         {
             LogCreatedStringExpressionExpression(ret.Body);
-
-            context.Expression.And(ret);
+            context.And(ret);
         }
 
         next(context);
@@ -46,20 +54,17 @@ public partial class StringFilterHandler : IFilterHandler
 
     public virtual bool CanHandle<TModel>(LinqFilterContext<TModel> context)
     {
-        if (!typeof(StringFilter).IsAssignableFrom(context.FilterProperty!.PropertyType))
-        {
-            return false;
-        }
-
-        return true;
+        ArgumentNullException.ThrowIfNull(context);
+        return context.FilterPropertyValue is StringFilter;
     }
 
     protected static Expression<Func<TModel, bool>>? GetExpression<TModel>(LinqFilterContext<TModel> context)
     {
+        ArgumentNullException.ThrowIfNull(context);
         var propAccessor = context.ModelPropertyExpression!;
         var filter = (StringFilter)context.FilterPropertyValue!;
 
-        if (!filter.HasValue())
+        if (filter.IsEmpty())
         {
             return null;
         }
@@ -69,7 +74,7 @@ public partial class StringFilterHandler : IFilterHandler
             { Contains: true } => TypeMethods[nameof(string.Contains)],
             { StartsWith: true } => TypeMethods[nameof(string.StartsWith)],
             { EndsWith: true } => TypeMethods[nameof(string.EndsWith)],
-            _ => null
+            _ => null,
         };
 
         var value = ExpressionExtensions.CreateClosure(filter.Value, typeof(string));
@@ -78,13 +83,7 @@ public partial class StringFilterHandler : IFilterHandler
         Expression body;
         if (method == null)
         {
-            body = filter switch
-            {
-                { IsNull: true } => Expression.Equal(memberBody, Expression.Constant(null)),
-                { IsNotNull: true } => Expression.NotEqual(memberBody, Expression.Constant(null)),
-                _ => Expression.Equal(memberBody, value)
-            };
-
+            body = Expression.Equal(memberBody, value);
             if (filter.IsInverted)
             {
                 body = Expression.Not(body);
@@ -98,7 +97,9 @@ public partial class StringFilterHandler : IFilterHandler
                 call = Expression.Not(call);
             }
 
-            body = Expression.AndAlso(Expression.NotEqual(memberBody, Expression.Constant(null)), call);
+            body = Expression.AndAlso(
+                Expression.NotEqual(memberBody, Expression.Constant(null, typeof(string))),
+                call);
         }
 
         return (Expression<Func<TModel, bool>>)Expression.Lambda(body, propAccessor.Parameters);

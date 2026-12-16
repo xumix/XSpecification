@@ -1,70 +1,113 @@
-using System.Collections.Generic;
-using System.Linq;
+using System.Globalization;
 using System.Linq.Expressions;
 using System.Reflection;
+using System.Text.Json;
+
+using Elastic.Clients.Elasticsearch.QueryDsl;
 
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
-
-using Nest;
-
-using Newtonsoft.Json.Serialization;
 
 using XSpecification.Core;
 using XSpecification.Elasticsearch.Pipeline;
 
-using Options = XSpecification.Core.Options;
-
 namespace XSpecification.Elasticsearch;
 
 public abstract class SpecificationBase<TModel, TFilter>
-    : XSpecification.Core.SpecificationBase<TModel, TFilter, QueryContainer>,
+    : XSpecification.Core.SpecificationBase<TModel, TFilter, Query>,
         ISpecification
     where TFilter : class, new()
     where TModel : class, new()
 {
-    public static readonly NamingStrategy NamingStrategy = new CamelCaseNamingStrategy();
-
     private readonly ILogger<SpecificationBase<TModel, TFilter>> _logger;
+    private readonly ElasticSpecificationConfiguration _configuration;
     private readonly IFilterHandlerPipeline _handlerPipeline;
+    private readonly Dictionary<string, ElasticFieldOptions> _fieldOptions = new(StringComparer.Ordinal);
 
     protected SpecificationBase(
         ILogger<SpecificationBase<TModel, TFilter>> logger,
-        IOptions<Options> options,
+        ElasticSpecificationConfiguration configuration,
         IFilterHandlerPipeline handlerPipeline)
-        : base(options.Value.DisablePropertyAutoHandling)
+        : base((configuration ?? throw new ArgumentNullException(nameof(configuration))).DisablePropertyAutoHandling)
     {
+        ArgumentNullException.ThrowIfNull(logger);
+        ArgumentNullException.ThrowIfNull(handlerPipeline);
+
         _logger = logger;
+        _configuration = configuration;
         _handlerPipeline = handlerPipeline;
     }
 
-    public virtual QueryContainer CreateFilterQuery(TFilter filter)
+    /// <summary>
+    /// Backward-compatible constructor that accepts the legacy <see cref="Options"/> wrapped in
+    /// <see cref="Microsoft.Extensions.Options.IOptions{TOptions}"/>. Prefer the
+    /// <see cref="ElasticSpecificationConfiguration"/> overload.
+    /// </summary>
+    [Obsolete("Use the ElasticSpecificationConfiguration overload. This constructor will be removed in 3.0.")]
+    protected SpecificationBase(
+        ILogger<SpecificationBase<TModel, TFilter>> logger,
+        Microsoft.Extensions.Options.IOptions<Options> options,
+        IFilterHandlerPipeline handlerPipeline)
+        : this(
+            logger,
+            new ElasticSpecificationConfiguration
+            {
+                DisablePropertyAutoHandling = (options ?? throw new ArgumentNullException(nameof(options))).Value.DisablePropertyAutoHandling,
+            },
+            handlerPipeline)
     {
+    }
+
+    /// <summary>
+    /// Naming policy applied to model property path segments when no
+    /// <see cref="System.Text.Json.Serialization.JsonPropertyNameAttribute"/> is present.
+    /// Defaults to <see cref="JsonNamingPolicy.CamelCase"/>.
+    /// </summary>
+    protected virtual JsonNamingPolicy FieldNamingPolicy => JsonNamingPolicy.CamelCase;
+
+    public virtual Query CreateFilterQuery(TFilter filter)
+    {
+        ArgumentNullException.ThrowIfNull(filter);
         return CreateFilterResult(filter);
     }
 
-    protected virtual QueryContainer? CreateQueryFromFilterProperty<TProperty>(
+    /// <summary>
+    /// Configures Elasticsearch query metadata (full-text mode, boost, and scoring override)
+    /// for <paramref name="modelProp"/>. Repeated calls for the same field overwrite the
+    /// previous configuration.
+    /// </summary>
+    protected void ConfigureField<TModelProp>(
+        Expression<Func<TModel, TModelProp>> modelProp,
+        bool isFullText = false,
+        float? boost = null,
+        bool? disableScoring = null)
+    {
+        ArgumentNullException.ThrowIfNull(modelProp);
+
+        var fieldKey = GetClrPropertyPath(modelProp);
+        _fieldOptions[fieldKey] = new ElasticFieldOptions(isFullText, boost, disableScoring);
+    }
+
+    protected virtual Query? CreateQueryFromFilterProperty<TProperty>(
         PropertyInfo filterProp,
         Expression<Func<TModel, TProperty>>? modelProp,
         object? sourceValue)
     {
         return CreateResultFromFilterProperty(filterProp, modelProp, sourceValue);
     }
-    protected override QueryContainer CombineResults(IReadOnlyCollection<QueryContainer> results)
-    {
-        var result = results
-            .Where(x => x != null)
-            .OrderBy(x => (x as IQueryContainer)?.Bool?.Filter?.Any() ?? false)
-            .Aggregate(new QueryContainer(), (acc, x) => acc && x);
 
-        return result;
-    }
+    protected override Query CombineResults(IReadOnlyCollection<Query> results) =>
+        SpecificationCompositionExtensions.CombineAnd(results);
 
-    protected override QueryContainer? CreateResultFromFilterProperty<TProperty>(
+    protected override Query CombineOr(IReadOnlyCollection<Query> results) =>
+        SpecificationCompositionExtensions.CombineOr(results);
+
+    protected override Query? CreateResultFromFilterProperty<TProperty>(
         PropertyInfo filterProp,
         Expression<Func<TModel, TProperty>>? modelProp,
         object? sourceValue)
     {
+        ArgumentNullException.ThrowIfNull(filterProp);
+
         if (modelProp == null || sourceValue == null
             || (sourceValue is string sourceText && string.IsNullOrEmpty(sourceText)))
         {
@@ -73,27 +116,46 @@ public abstract class SpecificationBase<TModel, TFilter>
 
         try
         {
-            var propertyFilterType = GetPropertyFilterType(filterProp, sourceValue);
-            CheckTypeCompatibility(sourceValue, propertyFilterType);
+            var modelProperty = ReflectionHelper.GetPropertyInfo(modelProp);
+
+            var indexFieldName = GetIndexFieldName<TProperty>(modelProp);
+            _fieldOptions.TryGetValue(GetClrPropertyPath(modelProp), out var fieldOptions);
+
+            var isFullText = fieldOptions?.IsFullText ?? false;
+            var disableScoring = fieldOptions?.DisableScoring
+                ?? (isFullText ? false : _configuration.DisableScoring);
 
             var context = new QueryContext
             {
                 FilterProperty = filterProp,
                 FilterPropertyValue = sourceValue,
-                ModelProperty = (modelProp.Body as MemberExpression)!.Member as PropertyInfo,
+                ModelProperty = modelProperty,
                 ModelPropertyExpression = modelProp,
-                IndexFieldName = QueryHelpers.GetPropertyPath(modelProp, NamingStrategy)
+                IndexFieldName = indexFieldName,
+                DisableScoring = disableScoring,
+                IsFullText = isFullText,
+                Boost = fieldOptions?.Boost,
             };
 
             _handlerPipeline.Execute(context);
 
-            return context.QueryContainer;
+            return context.BuildQuery();
         }
         catch (Exception e)
         {
-            var format = "Unable to create filter {2} for property: {0}, model field: {1}";
-            _logger.LogError(e, format, filterProp.Name, modelProp.Name, GetType());
-            throw new AggregateException(string.Format(format, filterProp.Name, modelProp.Body, GetType().Name),
+            _logger.LogError(
+                e,
+                "Unable to create filter {SpecificationType} for property: {FilterProperty}, model field: {ModelField}",
+                GetType(),
+                filterProp.Name,
+                modelProp.Body);
+            throw new AggregateException(
+                string.Format(
+                    CultureInfo.InvariantCulture,
+                    "Unable to create filter {2} for property: {0}, model field: {1}",
+                    filterProp.Name,
+                    modelProp.Body,
+                    GetType().Name),
                 e);
         }
     }
@@ -105,13 +167,24 @@ public abstract class SpecificationBase<TModel, TFilter>
 
     protected virtual string GetIndexFieldName<T, TProp>(Expression<Func<T, TProp>> indexPath)
     {
-        return QueryHelpers.GetPropertyPath(indexPath, NamingStrategy);
+        return QueryHelpers.GetPropertyPath(indexPath, FieldNamingPolicy);
     }
 
-
     /// <inheritdoc />
-    QueryContainer ISpecification.CreateFilterQuery(object filter)
+    Query ISpecification.CreateFilterQuery(object filter)
     {
+        ArgumentNullException.ThrowIfNull(filter);
         return CreateFilterQuery((TFilter)filter);
+    }
+
+    private static string GetClrPropertyPath<TProp>(Expression<Func<TModel, TProp>> modelProp)
+    {
+        var parts = modelProp.GetPropertyPathParts();
+        if (parts is null || parts.Length == 0)
+        {
+            throw new InvalidOperationException($"No member path found in expression '{modelProp}'.");
+        }
+
+        return string.Join(".", parts);
     }
 }

@@ -1,0 +1,49 @@
+name: Docs
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+    branches: [master, main]
+
+concurrency:
+  group: docs-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify-docs:
+    name: Verify docs (perfect-docs)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install MkDocs
+        run: pip install mkdocs-material mkdocs-redirects
+
+      - name: Compile docs examples
+        run: |
+          dotnet restore docs/examples/XSpecification.Docs.Examples.csproj
+          dotnet build docs/examples/XSpecification.Docs.Examples.csproj --no-restore
+
+      - name: Run perfect-docs checks (examples, coverage, cross-links, links, redirects)
+        run: python3 scripts/check_docs.py
+
+      - name: Build MkDocs site (--strict)
+        run: mkdocs build --strict

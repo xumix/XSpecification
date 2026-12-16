@@ -3,7 +3,7 @@ using XSpecification.Linq.Handlers;
 
 namespace XSpecification.Linq.Pipeline;
 
-internal class FilterHandlerPipeline<TModel>
+internal sealed class FilterHandlerPipeline<TModel>
     : FilterHandlerPipelineBase<LinqFilterContext<TModel>>,
         IFilterHandlerPipeline<TModel>
 {

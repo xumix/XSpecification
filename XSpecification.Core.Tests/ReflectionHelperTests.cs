@@ -1,18 +1,20 @@
 using System.Collections;
-using System.Linq.Expressions;
-using System.Reflection;
 
 using FluentAssertions;
 
 using NUnit.Framework;
-
-using XSpecification.Core;
 
 namespace XSpecification.Core.Tests;
 
 [TestFixture]
 public class ReflectionHelperTests
 {
+    private enum SampleEnum
+    {
+        None = 0,
+        Active = 1,
+    }
+
     private class BaseGeneric<T>
     {
     }
@@ -29,6 +31,10 @@ public class ReflectionHelperTests
     {
     }
 
+    private sealed class CustomFilter : IFilter
+    {
+    }
+
     private sealed class SampleTarget
     {
         public int FieldValue = 1;
@@ -38,20 +44,6 @@ public class ReflectionHelperTests
         public string Name { get; set; } = string.Empty;
 
         public string Compute() => Name;
-
-        private string EchoInstance<T>(T value) => $"{typeof(T).Name}:{value}";
-
-        private static string EchoStatic<T>(T value) => $"static:{typeof(T).Name}:{value}";
-
-        private string ZeroArgGeneric<T>() => $"zero:{typeof(T).Name}";
-
-        public void Ambiguous<T>(T a)
-        {
-        }
-
-        public void Ambiguous<T>(int a)
-        {
-        }
     }
 
     [Test]
@@ -128,30 +120,6 @@ public class ReflectionHelperTests
     }
 
     [Test]
-    public void CallGenericMethod_InvokesInstanceAndStaticMethods_AndThrowsOnErrors()
-    {
-        var target = new SampleTarget();
-
-        ReflectionHelper.CallGenericMethod(target, "EchoInstance", typeof(int), 42)
-            .Should().Be("Int32:42");
-
-        ReflectionHelper.CallGenericMethod(target, "EchoStatic", typeof(string), "hi")
-            .Should().Be("static:String:hi");
-
-        ReflectionHelper.CallGenericMethod(target, "ZeroArgGeneric", typeof(int), null!)
-            .Should().Be("zero:Int32");
-
-        var nullAct = () => ReflectionHelper.CallGenericMethod(null!, "EchoInstance", typeof(int), 1);
-        nullAct.Should().Throw<ArgumentNullException>();
-
-        var missingAct = () => ReflectionHelper.CallGenericMethod(target, "DoesNotExist", typeof(int), 1);
-        missingAct.Should().Throw<MissingMethodException>();
-
-        var ambiguousAct = () => ReflectionHelper.CallGenericMethod(target, nameof(SampleTarget.Ambiguous), typeof(int), 1);
-        ambiguousAct.Should().Throw<AmbiguousMatchException>();
-    }
-
-    [Test]
     public void GetGenericElementType_ResolvesArraysEnumerablesDerivedListsAndNonCollections()
     {
         typeof(int[]).GetGenericElementType().Should().Be(typeof(int));
@@ -160,5 +128,135 @@ public class ReflectionHelperTests
         typeof(CustomList).GetGenericElementType().Should().Be(typeof(decimal));
         typeof(int).GetGenericElementType().Should().Be(typeof(int));
         typeof(object).GetGenericElementType().Should().Be(typeof(object));
+    }
+
+    [Test]
+    public void TryGetEnumerableElementType_HandlesCollectionsStringsAndScalars()
+    {
+        ReflectionHelper.TryGetEnumerableElementType(typeof(string), out var stringElement).Should().BeFalse();
+        stringElement.Should().BeNull();
+
+        ReflectionHelper.TryGetEnumerableElementType(typeof(int), out var intElement).Should().BeFalse();
+        intElement.Should().BeNull();
+
+        ReflectionHelper.TryGetEnumerableElementType(typeof(int[]), out var arrayElement).Should().BeTrue();
+        arrayElement.Should().Be(typeof(int));
+
+        ReflectionHelper.TryGetEnumerableElementType(typeof(IEnumerable<string>), out var enumerableElement).Should().BeTrue();
+        enumerableElement.Should().Be(typeof(string));
+
+        ReflectionHelper.TryGetEnumerableElementType(typeof(CustomList), out var listElement).Should().BeTrue();
+        listElement.Should().Be(typeof(decimal));
+    }
+
+    [Test]
+    public void CheckModelCompatibility_ThrowsOnNullArguments()
+    {
+        var nullSource = () => ReflectionHelper.CheckModelCompatibility(null!, typeof(int));
+        nullSource.Should().Throw<ArgumentNullException>();
+
+        var nullType = () => ReflectionHelper.CheckModelCompatibility(123, null!);
+        nullType.Should().Throw<ArgumentNullException>();
+    }
+
+    [Test]
+    public void CheckModelCompatibility_ValidatesScalarsAndBuiltInFilters()
+    {
+        var validScalar = () => ReflectionHelper.CheckModelCompatibility(123, typeof(int?));
+        validScalar.Should().NotThrow();
+
+        var mismatchScalar = () => ReflectionHelper.CheckModelCompatibility(123, typeof(string));
+        mismatchScalar.Should().Throw<InvalidOperationException>()
+            .WithMessage("*Int32*incompatible*String*");
+
+        var stringFilterValid = () => ReflectionHelper.CheckModelCompatibility(new StringFilter("a"), typeof(string));
+        stringFilterValid.Should().NotThrow();
+
+        var stringFilterMismatch = () => ReflectionHelper.CheckModelCompatibility(new StringFilter("a"), typeof(int));
+        stringFilterMismatch.Should().Throw<InvalidOperationException>();
+
+        var boolFilterValid = () => ReflectionHelper.CheckModelCompatibility(new BoolFilter { Value = true }, typeof(bool));
+        boolFilterValid.Should().NotThrow();
+
+        var boolFilterNullableValid = () => ReflectionHelper.CheckModelCompatibility(new BoolFilter { Value = false }, typeof(bool?));
+        boolFilterNullableValid.Should().NotThrow();
+
+        var boolFilterMismatch = () => ReflectionHelper.CheckModelCompatibility(new BoolFilter { Value = true }, typeof(int));
+        boolFilterMismatch.Should().Throw<InvalidOperationException>();
+
+        var rangeFilterValid = () => ReflectionHelper.CheckModelCompatibility(new RangeFilter<int> { Start = 1 }, typeof(int?));
+        rangeFilterValid.Should().NotThrow();
+
+        var rangeFilterMismatch = () => ReflectionHelper.CheckModelCompatibility(new RangeFilter<int> { Start = 1 }, typeof(string));
+        rangeFilterMismatch.Should().Throw<InvalidOperationException>();
+
+        var customFilter = () => ReflectionHelper.CheckModelCompatibility(new CustomFilter(), typeof(Guid));
+        customFilter.Should().NotThrow();
+    }
+
+    [Test]
+    public void CheckModelCompatibility_ValidatesArraysAndListFiltersIncludingNullableElements()
+    {
+        var intArrayAgainstInt = () => ReflectionHelper.CheckModelCompatibility(new[] { 1, 2 }, typeof(int));
+        intArrayAgainstInt.Should().NotThrow();
+
+        var intArrayAgainstNullableInt = () => ReflectionHelper.CheckModelCompatibility(new[] { 1, 2 }, typeof(int?));
+        intArrayAgainstNullableInt.Should().NotThrow();
+
+        var intArrayAgainstObject = () => ReflectionHelper.CheckModelCompatibility(new[] { 1, 2 }, typeof(object));
+        intArrayAgainstObject.Should().NotThrow();
+
+        var nullableArrayAgainstNullableInt = () => ReflectionHelper.CheckModelCompatibility(new int?[] { 1, null }, typeof(int?));
+        nullableArrayAgainstNullableInt.Should().NotThrow();
+
+        var nullableArrayAgainstInt = () => ReflectionHelper.CheckModelCompatibility(new int?[] { 1, null }, typeof(int));
+        nullableArrayAgainstInt.Should().Throw<InvalidOperationException>();
+
+        var listFilterAgainstInt = () => ReflectionHelper.CheckModelCompatibility(new ListFilter<int>(1, 2), typeof(int));
+        listFilterAgainstInt.Should().NotThrow();
+
+        var nullableListFilterAgainstNullableInt = () => ReflectionHelper.CheckModelCompatibility(new ListFilter<int?>(1, null), typeof(int?));
+        nullableListFilterAgainstNullableInt.Should().NotThrow();
+
+        var nullableListFilterAgainstInt = () => ReflectionHelper.CheckModelCompatibility(new ListFilter<int?>(1, null), typeof(int));
+        nullableListFilterAgainstInt.Should().Throw<InvalidOperationException>();
+
+        var stringArrayAgainstInt = () => ReflectionHelper.CheckModelCompatibility(new[] { "a" }, typeof(int));
+        stringArrayAgainstInt.Should().Throw<InvalidOperationException>();
+
+        var enumByIntList = () => ReflectionHelper.CheckModelCompatibility(new ListFilter<int>(1), typeof(SampleEnum));
+        enumByIntList.Should().NotThrow();
+
+        var enumByStringList = () => ReflectionHelper.CheckModelCompatibility(new ListFilter<string>("Active"), typeof(SampleEnum));
+        enumByStringList.Should().NotThrow();
+    }
+
+    [Test]
+    public void CheckModelCompatibility_ValidatesNonGenericArrayListAndNullElements()
+    {
+        var nonNullArrayListAgainstInt = () => ReflectionHelper.CheckModelCompatibility(new ArrayList { 1, 2 }, typeof(int));
+        nonNullArrayListAgainstInt.Should().NotThrow();
+
+        var nullContainingArrayListAgainstNullableInt = () => ReflectionHelper.CheckModelCompatibility(new ArrayList { 1, null }, typeof(int?));
+        nullContainingArrayListAgainstNullableInt.Should().NotThrow();
+
+        var nullContainingArrayListAgainstInt = () => ReflectionHelper.CheckModelCompatibility(new ArrayList { 1, null }, typeof(int));
+        nullContainingArrayListAgainstInt.Should().Throw<InvalidOperationException>();
+
+        var mismatchedArrayListAgainstInt = () => ReflectionHelper.CheckModelCompatibility(new ArrayList { 1, "bad" }, typeof(int));
+        mismatchedArrayListAgainstInt.Should().Throw<InvalidOperationException>();
+    }
+
+    [Test]
+    public void CheckModelCompatibility_SupportsUnwrappingModelCollection()
+    {
+        var scalarAgainstCollection = () => ReflectionHelper.CheckModelCompatibility(123, typeof(List<int>), unwrapModelCollection: true);
+        scalarAgainstCollection.Should().NotThrow();
+
+        var arrayAgainstCollection = () => ReflectionHelper.CheckModelCompatibility(new[] { 1, 2 }, typeof(int[]), unwrapModelCollection: true);
+        arrayAgainstCollection.Should().NotThrow();
+
+        var mismatchAgainstCollection = () => ReflectionHelper.CheckModelCompatibility("bad", typeof(List<int>), unwrapModelCollection: true);
+        mismatchAgainstCollection.Should().Throw<InvalidOperationException>();
     }
 }

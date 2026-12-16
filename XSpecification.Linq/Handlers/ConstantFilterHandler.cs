@@ -20,10 +20,19 @@ public partial class ConstantFilterHandler : IFilterHandler
     /// <inheritdoc />
     public virtual void Handle<TModel>(LinqFilterContext<TModel> context, Action<LinqFilterContext<TModel>> next)
     {
-        var ret = GetExpression<TModel>(context.FilterProperty!.PropertyType,
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(next);
+
+        if (context.ModelProperty is not null && context.FilterPropertyValue is not null)
+        {
+            ReflectionHelper.CheckModelCompatibility(context.FilterPropertyValue, context.ModelProperty.PropertyType);
+        }
+
+        var ret = GetExpression<TModel>(
+            context.FilterProperty?.PropertyType ?? context.FilterPropertyValue!.GetType(),
             context.ModelPropertyExpression!,
             context.FilterPropertyValue);
-        context.Expression.And(ret);
+        context.And(ret);
 
         LogCreatedConstantExpressionExpression(ret.Body);
 
@@ -32,7 +41,8 @@ public partial class ConstantFilterHandler : IFilterHandler
 
     public virtual bool CanHandle<TModel>(LinqFilterContext<TModel> context)
     {
-        return context.FilterPropertyValue is not IFilter
+        ArgumentNullException.ThrowIfNull(context);
+        return context.FilterPropertyValue is not null and not IFilter
             && (context.FilterPropertyValue is string || context.FilterPropertyValue is not IEnumerable);
     }
 
@@ -41,6 +51,14 @@ public partial class ConstantFilterHandler : IFilterHandler
         LambdaExpression propAccessor,
         object? value)
     {
+        ArgumentNullException.ThrowIfNull(filterPropertyType);
+        ArgumentNullException.ThrowIfNull(propAccessor);
+
+        if (value is null && !propAccessor.Body.Type.IsNullable())
+        {
+            return static _ => false;
+        }
+
         var valueExpr = ExpressionExtensions.CreateClosure(value, propAccessor.Body.Type);
 
         var body = Expression.Equal(propAccessor.Body, valueExpr);

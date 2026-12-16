@@ -4,28 +4,17 @@
         <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
         <ImplicitUsings>enable</ImplicitUsings>
         <Nullable>enable</Nullable>
-        <PackageId>XSpecification.Elasticsearch.Nest</PackageId>
-        <Description>NEST 7.x backend for XSpecification. Translates the backend-agnostic IQueryNode AST into Nest.QueryContainer.</Description>
-        <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);CopyProjectReferencesToPackage</TargetsForTfmSpecificContentInPackage>
+        <PackageId>XSpecification.Elasticsearch</PackageId>
+        <Description>Elasticsearch specification backend for XSpecification built directly on Elastic.Clients.Elasticsearch 9.x.</Description>
     </PropertyGroup>
 
     <ItemGroup>
-        <PackageReference Include="Elasticsearch.Net" />
+        <PackageReference Include="Elastic.Clients.Elasticsearch" />
         <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
         <PackageReference Include="Microsoft.Extensions.Options" />
-        <PackageReference Include="NEST" />
-        <PackageReference Include="Newtonsoft.Json" />
     </ItemGroup>
 
     <ItemGroup>
         <ProjectReference Include="..\XSpecification.Core\XSpecification.Core.csproj" />
     </ItemGroup>
-
-    <Target Name="CopyProjectReferencesToPackage" DependsOnTargets="ResolveReferences">
-        <ItemGroup>
-            <TfmSpecificPackageFile Include="$(OutputPath)\XSpecification.Core.dll">
-                <PackagePath>$(PackagePathDir)\lib\$(TargetFramework)</PackagePath>
-            </TfmSpecificPackageFile>
-        </ItemGroup>
-    </Target>
 </Project>

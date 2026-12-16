@@ -1,13 +1,9 @@
-﻿using System.Linq.Expressions;
+﻿using Elastic.Clients.Elasticsearch.QueryDsl;
 
 using Microsoft.Extensions.Logging;
 
-using Nest;
-
 using XSpecification.Core;
 using XSpecification.Elasticsearch.Pipeline;
-
-using LogLevel = Microsoft.Extensions.Logging.LogLevel;
 
 namespace XSpecification.Elasticsearch.Handlers;
 
@@ -23,57 +19,52 @@ public partial class NullableFilterHandler : IFilterHandler
     /// <inheritdoc />
     public virtual void Handle(QueryContext context, Action<QueryContext> next)
     {
-        var ret = GetQuery(context);
-        if (ret != default)
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(next);
+
+        if (context.ModelProperty is not null && context.FilterPropertyValue is not null)
         {
-            LogCreatedNullableExpressionQuery(ret.ToPrettyString());
-            context.QueryContainer = context.QueryContainer && ret;
+            ReflectionHelper.CheckModelCompatibility(
+                context.FilterPropertyValue,
+                context.ModelProperty.PropertyType,
+                unwrapModelCollection: true);
         }
-        else
+
+        var nullableFilter = (INullableFilter)context.FilterPropertyValue!;
+
+        if (nullableFilter.IsNull)
         {
-            next(context);
+            Query query = new ExistsQuery(context.IndexFieldName);
+            if (_logger.IsEnabled(LogLevel.Debug))
+            {
+                LogCreatedNullableQuery(query.ToPrettyString());
+            }
+
+            context.AddMustNot(query);
+            return;
         }
+
+        if (nullableFilter.IsNotNull)
+        {
+            Query query = new ExistsQuery(context.IndexFieldName);
+            if (_logger.IsEnabled(LogLevel.Debug))
+            {
+                LogCreatedNullableQuery(query.ToPrettyString());
+            }
+
+            context.AddQuery(query, disableScoring: true);
+        }
+
+        next(context);
     }
 
+    /// <inheritdoc />
     public virtual bool CanHandle(QueryContext context)
     {
-        if (!typeof(INullableFilter).IsAssignableFrom(context.FilterProperty!.PropertyType))
-        {
-            return false;
-        }
-
-        return true;
+        ArgumentNullException.ThrowIfNull(context);
+        return context.FilterPropertyValue is INullableFilter;
     }
 
-    protected static QueryContainer? GetQuery(QueryContext context)
-    {
-        var value = (INullableFilter)context.FilterPropertyValue!;
-        var fieldName = context.IndexFieldName;
-
-        QueryBase? query = null;
-
-        if (value.IsNull)
-        {
-            query = !new ExistsQuery { Field = fieldName };
-        }
-        else if (value.IsNotNull)
-        {
-            query = new ExistsQuery { Field = fieldName };
-        }
-
-        if (query == null)
-        {
-            return null;
-        }
-
-        if (context.DisableScoring)
-        {
-            query = +query;
-        }
-
-        return query;
-    }
-
-    [LoggerMessage(LogLevel.Debug, "Created Nullable expression: {Query}")]
-    partial void LogCreatedNullableExpressionQuery(string query);
+    [LoggerMessage(LogLevel.Debug, "Created Nullable query: {Query}")]
+    partial void LogCreatedNullableQuery(string query);
 }

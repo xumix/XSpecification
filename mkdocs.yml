@@ -1,0 +1,91 @@
+site_name: XSpecification
+site_description: Specification pattern for .NET — LINQ and Elasticsearch backends
+site_url: https://github.com/xumix/XSpecification
+repo_url: https://github.com/xumix/XSpecification
+repo_name: xumix/XSpecification
+edit_uri: edit/master/docs/
+
+exclude_docs: |
+  superpowers/
+  examples/
+  urls.txt
+
+plugins:
+  - search
+  - redirects:
+      redirect_maps:
+        getting-started.md: quick-start/linq.md
+        concepts/specifications.md: learn/filters-and-specifications.md
+        concepts/filter-primitives.md: learn/filter-primitives.md
+        concepts/pipeline.md: learn/pipeline.md
+        backends/linq.md: learn/backends.md
+        backends/elasticsearch.md: learn/backends.md
+        performance.md: learn/pipeline.md
+
+theme:
+  name: material
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+  features:
+    - navigation.instant
+    - navigation.tabs
+    - navigation.sections
+    - navigation.expand
+    - navigation.top
+    - search.highlight
+    - search.suggest
+    - content.code.copy
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - pymdownx.details
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.snippets:
+      base_path:
+        - docs/examples
+      check_paths: true
+      dedent_subsections: true
+  - pymdownx.superfences
+  - pymdownx.tabbed:
+      alternate_style: true
+  - tables
+  - toc:
+      permalink: true
+
+nav:
+  - Quick starts:
+      - LINQ: quick-start/linq.md
+      - Elasticsearch: quick-start/elasticsearch.md
+  - Learn:
+      - Why XSpecification: index.md
+      - Filters and specifications: learn/filters-and-specifications.md
+      - Filter primitives: learn/filter-primitives.md
+      - Composing and validating: learn/composing-and-validating.md
+      - Backends: learn/backends.md
+      - Handler pipeline: learn/pipeline.md
+  - Guides:
+      - Validate specifications at startup: guides/validate-at-startup.md
+      - Write a custom filter handler: guides/custom-filter-handler.md
+      - Configure Elasticsearch full-text search: guides/elasticsearch-full-text.md
+      - Migrate from 1.x to 2.0: guides/migrate-from-1x.md
+  - Reference:
+      - XSpecification.Core: reference/core.md
+      - XSpecification.Linq: reference/linq.md
+      - XSpecification.Elasticsearch: reference/elasticsearch.md

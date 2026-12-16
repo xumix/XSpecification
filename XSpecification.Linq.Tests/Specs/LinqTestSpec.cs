@@ -1,21 +1,18 @@
-﻿#nullable disable
-
-using LinqKit;
+﻿using System;
+using System.Linq.Expressions;
 
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 
+using XSpecification.Core;
 using XSpecification.Linq.Pipeline;
-
-using Options = XSpecification.Core.Options;
 
 namespace XSpecification.Linq.Tests.Specs;
 
 public class LinqTestSpec : SpecificationBase<LinqTestModel, LinqTestFilter>
 {
     /// <inheritdoc />
-    public LinqTestSpec(ILogger<LinqTestSpec> logger, IOptions<Options> options, IFilterHandlerPipeline<LinqTestModel> handlerPipeline)
-        : base(logger, options, handlerPipeline)
+    public LinqTestSpec(ILogger<LinqTestSpec> logger, LinqSpecificationConfiguration configuration, IFilterHandlerPipeline<LinqTestModel> handlerPipeline)
+        : base(logger, configuration, handlerPipeline)
     {
         IgnoreField(f => f.Ignored);
         HandleField(f => f.Explicit, m => m.UnmatchingProperty);
@@ -23,15 +20,14 @@ public class LinqTestSpec : SpecificationBase<LinqTestModel, LinqTestFilter>
         {
             if (filter.Conditional)
             {
-                var expected = filter.Conditional.ToString();
-                return f => f.Name == expected;
+                return CreateExpressionFromFilterProperty(prop, f => f.Name, filter.Conditional.ToString());
             }
 
             if (!filter.Conditional && filter.Id == 312)
             {
-                return PredicateBuilder.New<LinqTestModel>()
-                                       .And(f => f.Date.Hour == 1)
-                                       .And(f => f.UnmatchingProperty == 123);
+                return ParameterVisitor.AndAlso<Func<LinqTestModel, bool>>(
+                    f => f.Date.Hour == 1,
+                    f => f.UnmatchingProperty == 123);
             }
 
             return null;
@@ -43,7 +39,7 @@ public class LinqTestSpec : SpecificationBase<LinqTestModel, LinqTestFilter>
 
             if (ne != null && le != null)
             {
-                return ne.Or(le);
+                return ParameterVisitor.OrElse(ne, le);
             }
 
             return ne ?? le;

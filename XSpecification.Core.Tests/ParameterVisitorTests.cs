@@ -4,8 +4,6 @@ using FluentAssertions;
 
 using NUnit.Framework;
 
-using XSpecification.Core;
-
 namespace XSpecification.Core.Tests;
 
 [TestFixture]

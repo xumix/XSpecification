@@ -1,5 +1,4 @@
-﻿#nullable disable
-using System;
+﻿using System;
 
 namespace XSpecification.Linq.Tests;
 
@@ -11,11 +10,11 @@ public class LinqTestModel
 
     public int ListId { get; set; }
 
-    public string Name { get; set; }
+    public string? Name { get; set; }
 
-    public string ListName { get; set; }
+    public string? ListName { get; set; }
 
-    public string ComplexName { get; set; }
+    public string? ComplexName { get; set; }
 
     public DateTime? NullableDate { get; set; }
 

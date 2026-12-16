@@ -19,13 +19,22 @@ public partial class NullableFilterHandler : IFilterHandler
     /// <inheritdoc />
     public virtual void Handle<TModel>(LinqFilterContext<TModel> context, Action<LinqFilterContext<TModel>> next)
     {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(next);
+
+        if (context.ModelProperty is not null && context.FilterPropertyValue is not null)
+        {
+            ReflectionHelper.CheckModelCompatibility(context.FilterPropertyValue, context.ModelProperty.PropertyType);
+        }
+
         var ret = GetExpression(context);
-        if (ret != default)
+        if (ret != null)
         {
             LogCreatedNullableExpressionExpression(ret.Body);
-            context.Expression.And(ret);
+            context.And(ret);
         }
-        else
+
+        if (context.FilterPropertyValue is not INullableFilter { IsNull: true })
         {
             next(context);
         }
@@ -33,32 +42,28 @@ public partial class NullableFilterHandler : IFilterHandler
 
     public virtual bool CanHandle<TModel>(LinqFilterContext<TModel> context)
     {
-        if (!typeof(INullableFilter).IsAssignableFrom(context.FilterProperty!.PropertyType))
-        {
-            return false;
-        }
-
-        return true;
+        ArgumentNullException.ThrowIfNull(context);
+        return context.FilterPropertyValue is INullableFilter;
     }
 
     protected static Expression<Func<TModel, bool>>? GetExpression<TModel>(LinqFilterContext<TModel> context)
     {
+        ArgumentNullException.ThrowIfNull(context);
         var propAccessor = context.ModelPropertyExpression!;
-        var propertyType = context.ModelProperty!.PropertyType;
+        var memberBody = propAccessor.Body;
+        var propertyType = memberBody.Type;
         var value = (INullableFilter)context.FilterPropertyValue!;
 
-        // if the property is not nullable, we can't filter on null
         if (!propertyType.IsNullable())
         {
-            return value.IsNull ? KnownExpressions<TModel>.AlwaysFalseExpression : null;
+            return value.IsNull ? (static _ => false) : null;
         }
 
-        var memberBody = propAccessor.Body;
         var body = value switch
         {
             { IsNull: true } => Expression.Equal(memberBody, Expression.Constant(null, propertyType)),
             { IsNotNull: true } => Expression.NotEqual(memberBody, Expression.Constant(null, propertyType)),
-            _ => null
+            _ => null,
         };
 
         if (body == null)

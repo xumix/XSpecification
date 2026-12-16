@@ -19,11 +19,19 @@ public partial class RangeFilterHandler : IFilterHandler
     /// <inheritdoc />
     public virtual void Handle<TModel>(LinqFilterContext<TModel> context, Action<LinqFilterContext<TModel>> next)
     {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(next);
+
+        if (context.ModelProperty is not null && context.FilterPropertyValue is not null)
+        {
+            ReflectionHelper.CheckModelCompatibility(context.FilterPropertyValue, context.ModelProperty.PropertyType);
+        }
+
         var ret = GetExpression(context);
-        if (ret != default)
+        if (ret != null)
         {
             LogCreatedRangeExpressionExpression(ret.Body);
-            context.Expression.And(ret);
+            context.And(ret);
         }
 
         next(context);
@@ -31,43 +39,34 @@ public partial class RangeFilterHandler : IFilterHandler
 
     public virtual bool CanHandle<TModel>(LinqFilterContext<TModel> context)
     {
-        if (!typeof(IRangeFilter).IsAssignableFrom(context.FilterProperty!.PropertyType))
-        {
-            return false;
-        }
-
-        return true;
+        ArgumentNullException.ThrowIfNull(context);
+        return context.FilterPropertyValue is IRangeFilter;
     }
 
     protected internal Expression<Func<TModel, bool>>? GetExpression<TModel>(LinqFilterContext<TModel> context)
     {
+        ArgumentNullException.ThrowIfNull(context);
         var propAccessor = context.ModelPropertyExpression!;
         var rangeFilter = (IRangeFilter)context.FilterPropertyValue!;
 
-        if (!rangeFilter.HasValue())
+        if (rangeFilter.Start == null && rangeFilter.End == null)
         {
             return null;
         }
 
         if (rangeFilter.UseStartAsEquals)
         {
-            return ConstantFilterHandler.GetExpression<TModel>(context.FilterProperty!.PropertyType,
+            return ConstantFilterHandler.GetExpression<TModel>(
+                context.FilterProperty?.PropertyType ?? rangeFilter.GetType(),
                 propAccessor,
                 rangeFilter.Start);
         }
 
-        var param = Expression.Parameter(typeof(TModel));
-        var memberBody = new ParameterVisitor(propAccessor.Parameters, new[] { param }).Visit(propAccessor.Body)!;
+        var memberBody = propAccessor.Body;
+        var targetType = memberBody.Type;
 
-        var elementType = rangeFilter.ElementType;
-
-        if (memberBody.Type.IsNullable())
-        {
-            elementType = typeof(Nullable<>).MakeGenericType(elementType);
-        }
-
-        var start = () => ExpressionExtensions.CreateClosure(rangeFilter.Start, elementType);
-        var end = () => ExpressionExtensions.CreateClosure(rangeFilter.End, elementType);
+        var start = () => ExpressionExtensions.CreateClosure(rangeFilter.Start, targetType);
+        var end = () => ExpressionExtensions.CreateClosure(rangeFilter.End, targetType);
 
         var more = () => rangeFilter.IsExclusive
             ? Expression.GreaterThan(memberBody, start())
@@ -82,7 +81,7 @@ public partial class RangeFilterHandler : IFilterHandler
             (true, true) => Expression.AndAlso(more(), less()),
             (true, _) => more(),
             (_, true) => less(),
-            _ => null
+            _ => null,
         };
 
         if (body == null)
@@ -90,7 +89,7 @@ public partial class RangeFilterHandler : IFilterHandler
             return null;
         }
 
-        var lam = (Expression<Func<TModel, bool>>)Expression.Lambda(body, param);
+        var lam = (Expression<Func<TModel, bool>>)Expression.Lambda(body, propAccessor.Parameters);
         return lam;
     }
 

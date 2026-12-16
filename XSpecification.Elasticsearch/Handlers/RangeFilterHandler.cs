@@ -1,14 +1,12 @@
-﻿using System.Linq.Expressions;
-using System.Reflection;
+using System.Globalization;
+
+using Elastic.Clients.Elasticsearch;
+using Elastic.Clients.Elasticsearch.QueryDsl;
 
 using Microsoft.Extensions.Logging;
 
-using Nest;
-
 using XSpecification.Core;
 using XSpecification.Elasticsearch.Pipeline;
-
-using LogLevel = Microsoft.Extensions.Logging.LogLevel;
 
 namespace XSpecification.Elasticsearch.Handlers;
 
@@ -24,129 +22,168 @@ public partial class RangeFilterHandler : IFilterHandler
     /// <inheritdoc />
     public virtual void Handle(QueryContext context, Action<QueryContext> next)
     {
-        var ret = GetQuery(context);
-        if (ret != default)
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(next);
+
+        if (context.ModelProperty is not null && context.FilterPropertyValue is not null)
         {
-            LogCreatedRangeQueryQuery(ret.ToPrettyString());
-            context.QueryContainer = context.QueryContainer && ret;
+            ReflectionHelper.CheckModelCompatibility(
+                context.FilterPropertyValue,
+                context.ModelProperty.PropertyType,
+                unwrapModelCollection: true);
+        }
+
+        var query = BuildQuery(context);
+        if (query is not null)
+        {
+            if (_logger.IsEnabled(LogLevel.Debug))
+            {
+                LogCreatedRangeQuery(query.ToPrettyString());
+            }
+
+            context.AddQuery(query);
         }
 
         next(context);
     }
 
+    /// <inheritdoc />
     public virtual bool CanHandle(QueryContext context)
     {
-        if (!typeof(IRangeFilter).IsAssignableFrom(context.FilterProperty!.PropertyType))
-        {
-            return false;
-        }
-
-        return true;
+        ArgumentNullException.ThrowIfNull(context);
+        return context.FilterPropertyValue is IRangeFilter;
     }
 
-    protected internal QueryContainer? GetQuery(QueryContext context)
+    protected internal static Query? BuildQuery(QueryContext context)
     {
-        var rangeFilter = (IRangeFilter)context.FilterPropertyValue!;
-        var fieldName = context.IndexFieldName;
-        var boost = context.ModelProperty!.GetCustomAttribute<NumberAttribute>()?.Boost
-            ?? context.ModelProperty!.GetCustomAttribute<DateAttribute>()?.Boost;
+        ArgumentNullException.ThrowIfNull(context);
 
-        if (!rangeFilter.HasValue())
+        var rangeFilter = (IRangeFilter)context.FilterPropertyValue!;
+        if (rangeFilter.Start is null && rangeFilter.End is null)
         {
             return null;
         }
 
-        QueryBase query;
+        var boost = context.DisableScoring ? null : context.Boost;
+        var field = context.IndexFieldName;
 
-        if (rangeFilter.ElementType == typeof(DateTime))
+        if (rangeFilter.UseStartAsEquals)
         {
-            if (rangeFilter.UseStartAsEquals && rangeFilter.Start != null)
+            if (rangeFilter.Start is null)
             {
-                query = new TermQuery { Field = context.IndexFieldName, Value = rangeFilter.Start };
+                return null;
+            }
+
+            return new TermQuery(field, FieldValueConverter.Convert(rangeFilter.Start))
+            {
+                Boost = boost,
+            };
+        }
+
+        var elementType = Nullable.GetUnderlyingType(rangeFilter.ElementType) ?? rangeFilter.ElementType;
+        if (elementType == typeof(DateTime) || elementType == typeof(DateTimeOffset) || elementType == typeof(DateOnly))
+        {
+            return BuildDateRangeQuery(field, rangeFilter, boost);
+        }
+
+        return BuildNumberRangeQuery(field, rangeFilter, boost);
+    }
+
+    private static DateRangeQuery BuildDateRangeQuery(string field, IRangeFilter rangeFilter, float? boost)
+    {
+        var query = new DateRangeQuery(field)
+        {
+            Boost = boost,
+        };
+
+        if (rangeFilter.Start is not null)
+        {
+            var start = ToDateMath(rangeFilter.Start);
+            if (rangeFilter.IsExclusive)
+            {
+                query.Gt = start;
             }
             else
             {
-                var dateQuery = new DateRangeQuery { Field = context.IndexFieldName };
-
-                if (rangeFilter.Start != null)
-                {
-                    var start = (DateTime)rangeFilter.Start;
-                    if (rangeFilter.IsExclusive)
-                    {
-                        dateQuery.GreaterThan = start;
-                    }
-                    else
-                    {
-                        dateQuery.GreaterThanOrEqualTo = start;
-                    }
-                }
-
-                if (rangeFilter.End != null)
-                {
-                    var end = (DateTime)rangeFilter.End;
-                    if (rangeFilter.IsExclusive)
-                    {
-                        dateQuery.LessThan = end;
-                    }
-                    else
-                    {
-                        dateQuery.LessThanOrEqualTo = end;
-                    }
-                }
-
-                query = dateQuery;
+                query.Gte = start;
             }
         }
-        else
+
+        if (rangeFilter.End is not null)
         {
-            if (rangeFilter.UseStartAsEquals && rangeFilter.Start != null)
+            var end = ToDateMath(rangeFilter.End);
+            if (rangeFilter.IsExclusive)
             {
-                query = new TermQuery { Field = fieldName, Value = Convert.ToDouble(rangeFilter.Start) };
+                query.Lt = end;
             }
             else
             {
-                var numQuery = new NumericRangeQuery { Field = fieldName };
-
-                if (rangeFilter.Start != null)
-                {
-                    var start = Convert.ToDouble(rangeFilter.Start);
-                    if (rangeFilter.IsExclusive)
-                    {
-                        numQuery.GreaterThan = start;
-                    }
-                    else
-                    {
-                        numQuery.GreaterThanOrEqualTo = start;
-                    }
-                }
-
-                if (rangeFilter.End != null)
-                {
-                    var end = Convert.ToDouble(rangeFilter.End);
-                    if (rangeFilter.IsExclusive)
-                    {
-                        numQuery.LessThan = end;
-                    }
-                    else
-                    {
-                        numQuery.LessThanOrEqualTo = end;
-                    }
-                }
-
-                query = numQuery;
+                query.Lte = end;
             }
         }
-
-        if (context.DisableScoring)
-        {
-            query = +query;
-        }
-
-        query.Boost = boost;
 
         return query;
     }
 
+    private static NumberRangeQuery BuildNumberRangeQuery(string field, IRangeFilter rangeFilter, float? boost)
+    {
+        var query = new NumberRangeQuery(field)
+        {
+            Boost = boost,
+        };
+
+        if (rangeFilter.Start is not null)
+        {
+            var start = ToNumber(rangeFilter.Start);
+            if (rangeFilter.IsExclusive)
+            {
+                query.Gt = start;
+            }
+            else
+            {
+                query.Gte = start;
+            }
+        }
+
+        if (rangeFilter.End is not null)
+        {
+            var end = ToNumber(rangeFilter.End);
+            if (rangeFilter.IsExclusive)
+            {
+                query.Lt = end;
+            }
+            else
+            {
+                query.Lte = end;
+            }
+        }
+
+        return query;
+    }
+
+    private static DateMathExpression ToDateMath(object value) =>
+        value switch
+        {
+            DateTime dt => DateMath.Anchored(dt),
+            DateTimeOffset dto => DateMath.Anchored(dto.ToString("O", CultureInfo.InvariantCulture)),
+            DateOnly dateOnly => DateMath.Anchored(dateOnly.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)),
+            _ => throw new InvalidOperationException($"Unsupported date range value type '{value.GetType().Name}'."),
+        };
+
+    private static Number ToNumber(object value) =>
+        value switch
+        {
+            sbyte sb => new Number(sb),
+            byte b => new Number(b),
+            short s => new Number(s),
+            ushort us => new Number(us),
+            int i => new Number(i),
+            uint ui => new Number(ui),
+            long l => new Number(l),
+            ulong ul => ul <= long.MaxValue ? new Number((long)ul) : new Number(Convert.ToDouble(ul, CultureInfo.InvariantCulture)),
+            _ => new Number(Convert.ToDouble(value, CultureInfo.InvariantCulture)),
+        };
+
     [LoggerMessage(LogLevel.Debug, "Created Range query: {Query}")]
-    partial void LogCreatedRangeQueryQuery(string query);
+    partial void LogCreatedRangeQuery(string query);
 }

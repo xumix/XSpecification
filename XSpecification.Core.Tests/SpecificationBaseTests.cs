@@ -5,8 +5,6 @@ using FluentAssertions;
 
 using NUnit.Framework;
 
-using XSpecification.Core;
-
 namespace XSpecification.Core.Tests;
 
 [TestFixture]
@@ -46,6 +44,8 @@ public class SpecificationBaseTests
             configure?.Invoke(this);
         }
 
+        public IReadOnlyCollection<string> ExposeUnhandledFilterProperties => UnhandledFilterProperties;
+
         public string Execute(TestFilter filter) => CreateFilterResult(filter);
 
         public void RegisterDelegate<TProp>(
@@ -67,15 +67,31 @@ public class SpecificationBaseTests
             IgnoreField(filterProp);
         }
 
-        public static Type ExposeGetPropertyFilterType(PropertyInfo prop, object value)
-            => GetPropertyFilterType(prop, value);
+        public void RegisterOrGroup<TFilterProp, TModelProp>(
+            Expression<Func<TestFilter, TFilterProp>> filterProp,
+            params Expression<Func<TestModel, TModelProp>>[] modelProps)
+        {
+            OrGroup(filterProp, modelProps);
+        }
 
-        public static void ExposeCheckTypeCompatibility(object value, Type propType)
-            => CheckTypeCompatibility(value, propType);
+        public void RegisterAndGroup<TFilterProp, TModelProp>(
+            Expression<Func<TestFilter, TFilterProp>> filterProp,
+            params Expression<Func<TestModel, TModelProp>>[] modelProps)
+        {
+            AndGroup(filterProp, modelProps);
+        }
+
+        public static void ExposeCheckModelCompatibility(object value, Type propType)
+            => CheckModelCompatibility(value, propType);
 
         protected override string CombineResults(IReadOnlyCollection<string> results)
         {
             return string.Join(";", results);
+        }
+
+        protected override string CombineOr(IReadOnlyCollection<string> results)
+        {
+            return $"({string.Join("|", results)})";
         }
 
         protected override string? CreateResultFromFilterProperty<TProperty>(
@@ -98,11 +114,19 @@ public class SpecificationBaseTests
     {
         var spec = new TestSpecification(configure: s =>
         {
+            s.ExposeUnhandledFilterProperties.Should().BeEquivalentTo(
+                nameof(TestFilter.Code),
+                nameof(TestFilter.Ignored),
+                nameof(TestFilter.RawArray),
+                nameof(TestFilter.ListFilterProp));
+
             s.RegisterMapping(f => f.Code, m => m.TargetCode);
             s.RegisterIgnore(f => f.Ignored);
             s.RegisterIgnore(f => f.RawArray);
             s.RegisterIgnore(f => f.ListFilterProp);
         });
+
+        spec.ExposeUnhandledFilterProperties.Should().BeEmpty();
 
         var result = spec.Execute(new TestFilter
         {
@@ -115,17 +139,54 @@ public class SpecificationBaseTests
     }
 
     [Test]
-    public void CreateFilterResult_DisablePropertyAutoHandling_SkipsAutoHandledProperties_ButRunsExplicitHandlers()
+    public void CreateFilterResult_DisablePropertyAutoHandling_ThrowsForUnhandledAutoMatchedProperties()
     {
         var spec = new TestSpecification(
             disablePropertyAutoHandling: true,
             configure: s =>
             {
-                s.RegisterDelegate(f => f.Code, (p, f) => f.Code.HasValue ? $"explicit:{f.Code}" : null);
+                s.ExposeUnhandledFilterProperties.Should().BeEquivalentTo(
+                    nameof(TestFilter.Id),
+                    nameof(TestFilter.Name),
+                    nameof(TestFilter.Code),
+                    nameof(TestFilter.Ignored),
+                    nameof(TestFilter.RawArray),
+                    nameof(TestFilter.ListFilterProp));
+
+                s.RegisterDelegate(f => f.Code, (_, f) => f.Code.HasValue ? $"explicit:{f.Code}" : null);
                 s.RegisterIgnore(f => f.Ignored);
                 s.RegisterIgnore(f => f.RawArray);
                 s.RegisterIgnore(f => f.ListFilterProp);
             });
+
+        spec.ExposeUnhandledFilterProperties.Should().BeEquivalentTo(
+            nameof(TestFilter.Id),
+            nameof(TestFilter.Name));
+
+        var act = () => spec.Execute(new TestFilter { Id = 7, Code = 42 });
+
+        act.Should().Throw<InvalidOperationException>()
+            .WithMessage($"*{nameof(TestFilter.Id)}*")
+            .WithMessage($"*{nameof(TestFilter.Name)}*")
+            .WithMessage("*are not mapped*");
+    }
+
+    [Test]
+    public void CreateFilterResult_DisablePropertyAutoHandling_RunsExplicitHandlersWhenAllPropertiesHandledOrIgnored()
+    {
+        var spec = new TestSpecification(
+            disablePropertyAutoHandling: true,
+            configure: s =>
+            {
+                s.RegisterIgnore(f => f.Id);
+                s.RegisterIgnore(f => f.Name);
+                s.RegisterDelegate(f => f.Code, (_, f) => f.Code.HasValue ? $"explicit:{f.Code}" : null);
+                s.RegisterIgnore(f => f.Ignored);
+                s.RegisterIgnore(f => f.RawArray);
+                s.RegisterIgnore(f => f.ListFilterProp);
+            });
+
+        spec.ExposeUnhandledFilterProperties.Should().BeEmpty();
 
         var result = spec.Execute(new TestFilter
         {
@@ -138,7 +199,7 @@ public class SpecificationBaseTests
     }
 
     [Test]
-    public void CreateFilterResult_ThrowsWhenUnmatchedPropertiesExist()
+    public void CreateFilterResult_ThrowsWhenUnhandledPropertiesExist()
     {
         var spec = new TestSpecification();
 
@@ -149,7 +210,6 @@ public class SpecificationBaseTests
             .WithMessage($"*{nameof(TestFilter.Ignored)}*")
             .WithMessage("*are not mapped*");
 
-        // Second call exercises the compiler-cached lambda branch on UnmatchedProps.Select.
         act.Should().Throw<InvalidOperationException>()
             .WithMessage("*are not mapped*");
     }
@@ -201,58 +261,32 @@ public class SpecificationBaseTests
     }
 
     [Test]
-    public void GetPropertyFilterType_DistinguishesRawEnumerableFromStringIFilterAndScalar()
+    public void OrGroup_And_AndGroup_CombineBranchesUsingCombineOrAndCombineAnd()
     {
-        var rawArrayProp = typeof(TestFilter).GetProperty(nameof(TestFilter.RawArray))!;
-        var nameProp = typeof(TestFilter).GetProperty(nameof(TestFilter.Name))!;
-        var listFilterProp = typeof(TestFilter).GetProperty(nameof(TestFilter.ListFilterProp))!;
-        var idProp = typeof(TestFilter).GetProperty(nameof(TestFilter.Id))!;
+        var spec = new TestSpecification(configure: s =>
+        {
+            s.RegisterOrGroup(f => f.Code, m => m.Id, m => m.TargetCode);
+            s.RegisterAndGroup(f => f.Ignored, m => m.Name, m => m.Name);
+            s.RegisterIgnore(f => f.RawArray);
+            s.RegisterIgnore(f => f.ListFilterProp);
+        });
 
-        TestSpecification.ExposeGetPropertyFilterType(rawArrayProp, new[] { 1, 2 })
-            .Should().Be(typeof(int));
+        var result = spec.Execute(new TestFilter
+        {
+            Code = 11,
+            Ignored = "abc",
+        });
 
-        TestSpecification.ExposeGetPropertyFilterType(nameProp, "hello")
-            .Should().Be(typeof(string));
-
-        TestSpecification.ExposeGetPropertyFilterType(listFilterProp, new ListFilter<int>(1))
-            .Should().Be(typeof(ListFilter<int>));
-
-        TestSpecification.ExposeGetPropertyFilterType(idProp, 123)
-            .Should().Be(typeof(int?));
+        result.Should().Be("(Code->Id:11|Code->TargetCode:11);Ignored->Name:abc;Ignored->Name:abc");
     }
 
     [Test]
-    public void CheckTypeCompatibility_ValidatesMatchingAndMismatchingTypes()
+    public void CheckModelCompatibility_DelegatesToReflectionHelper()
     {
-        var validDirect = () => TestSpecification.ExposeCheckTypeCompatibility(123, typeof(int?));
-        validDirect.Should().NotThrow();
+        var valid = () => TestSpecification.ExposeCheckModelCompatibility(123, typeof(int?));
+        valid.Should().NotThrow();
 
-        var validEnumerableObject = () => TestSpecification.ExposeCheckTypeCompatibility(new[] { 1, 2 }, typeof(object));
-        validEnumerableObject.Should().NotThrow();
-
-        var validEnumerableInt = () => TestSpecification.ExposeCheckTypeCompatibility(new[] { 1, 2 }, typeof(int));
-        validEnumerableInt.Should().NotThrow();
-
-        var validEnumerableNullableInt = () => TestSpecification.ExposeCheckTypeCompatibility(new[] { 1, 2 }, typeof(int?));
-        validEnumerableNullableInt.Should().NotThrow();
-
-        var validNullableElementArray = () => TestSpecification.ExposeCheckTypeCompatibility(new int?[] { 1, null }, typeof(int?));
-        validNullableElementArray.Should().NotThrow();
-
-        var nullableElementAgainstNonNullable = () => TestSpecification.ExposeCheckTypeCompatibility(new int?[] { 1, null }, typeof(int));
-        nullableElementAgainstNonNullable.Should().Throw<InvalidOperationException>()
-            .WithMessage("Filter property type: 'Int32' does not match with source value type: 'Nullable`1[]'");
-
-        var stringAgainstInt = () => TestSpecification.ExposeCheckTypeCompatibility("not-an-int", typeof(int));
-        stringAgainstInt.Should().Throw<InvalidOperationException>()
-            .WithMessage("Filter property type: 'Int32' does not match with source value type: 'String'");
-
-        var stringArrayAgainstInt = () => TestSpecification.ExposeCheckTypeCompatibility(new[] { "a" }, typeof(int));
-        stringArrayAgainstInt.Should().Throw<InvalidOperationException>()
-            .WithMessage("Filter property type: 'Int32' does not match with source value type: 'String[]'");
-
-        var mismatch = () => TestSpecification.ExposeCheckTypeCompatibility(123, typeof(string));
-        mismatch.Should().Throw<InvalidOperationException>()
-            .WithMessage("Filter property type: 'String' does not match with source value type: 'Int32'");
+        var invalid = () => TestSpecification.ExposeCheckModelCompatibility(123, typeof(string));
+        invalid.Should().Throw<InvalidOperationException>();
     }
 }

@@ -19,11 +19,19 @@ public partial class ListFilterHandler : IFilterHandler
     /// <inheritdoc />
     public virtual void Handle<TModel>(LinqFilterContext<TModel> context, Action<LinqFilterContext<TModel>> next)
     {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(next);
+
+        if (context.ModelProperty is not null && context.FilterPropertyValue is not null)
+        {
+            ReflectionHelper.CheckModelCompatibility(context.FilterPropertyValue, context.ModelProperty.PropertyType);
+        }
+
         var ret = GetExpression(context);
-        if (ret != default)
+        if (ret != null)
         {
             LogCreatedListExpressionExpression(ret.Body);
-            context.Expression.And(ret);
+            context.And(ret);
         }
 
         next(context);
@@ -31,25 +39,31 @@ public partial class ListFilterHandler : IFilterHandler
 
     public virtual bool CanHandle<TModel>(LinqFilterContext<TModel> context)
     {
-        if (!typeof(IListFilter).IsAssignableFrom(context.FilterProperty!.PropertyType))
-        {
-            return false;
-        }
-
-        return true;
+        ArgumentNullException.ThrowIfNull(context);
+        return context.FilterPropertyValue is IListFilter;
     }
 
     protected static Expression<Func<TModel, bool>>? GetExpression<TModel>(LinqFilterContext<TModel> context)
     {
+        ArgumentNullException.ThrowIfNull(context);
         var propAccessor = context.ModelPropertyExpression!;
         var value = (IListFilter)context.FilterPropertyValue!;
 
-        if (!value.HasValue())
+        if (value.IsEmpty())
         {
             return null;
         }
 
-        var body = EnumerableFilterHandler.GetExpression<TModel>(context).Body;
+        var targetType = propAccessor.Body.Type;
+        var typedArray = EnumerableFilterHandler.ConvertToTypedArray(value, targetType);
+        if (typedArray.Length == 0)
+        {
+            return value.IsInverted
+                ? null
+                : static _ => false;
+        }
+
+        var body = EnumerableFilterHandler.BuildContainsExpression<TModel>(propAccessor, typedArray, targetType).Body;
 
         if (value.IsInverted)
         {

@@ -4,8 +4,6 @@ using FluentAssertions;
 
 using NUnit.Framework;
 
-using XSpecification.Core;
-
 namespace XSpecification.Core.Tests;
 
 [TestFixture]
@@ -61,15 +59,25 @@ public class ListFilterTests
     }
 
     [Test]
-    public void ExplicitInterfaceValues_GetsAndSetsUnderlyingList()
+    public void ExplicitInterfaceValues_MakesDefensiveCopyAndSupportsNonGenericEnumerableAndNull()
     {
         IListFilter filter = new ListFilter<int>();
         var list = new List<int> { 10, 20 };
 
         filter.Values = list;
 
-        filter.Values.Should().BeSameAs(list);
-        ((ListFilter<int>)filter).Values.Should().BeSameAs(list);
+        filter.Values.Should().BeEquivalentTo(list);
+        ((ListFilter<int>)filter).Values.Should().NotBeSameAs(list).And.BeEquivalentTo(list);
+
+        list.Add(99);
+        ((ListFilter<int>)filter).Values.Should().Equal(10, 20);
+
+        filter.Values = new ArrayList { 30, 40 };
+        ((ListFilter<int>)filter).Values.Should().Equal(30, 40);
+
+        filter.Values = null;
+        filter.Values.Should().BeNull();
+        ((ListFilter<int>)filter).Values.Should().BeNull();
     }
 
     [Test]
@@ -215,18 +223,6 @@ public class ListFilterTests
         CollectViaNonGenericEnumerator(populated).Should().Equal(5, 6);
     }
 
-    private static List<object?> CollectViaNonGenericEnumerator(IEnumerable source)
-    {
-        var items = new List<object?>();
-        var enumerator = source.GetEnumerator();
-        while (enumerator.MoveNext())
-        {
-            items.Add(enumerator.Current);
-        }
-
-        return items;
-    }
-
     [Test]
     public void ToString_ReturnsEmptyOrFormattedSummary()
     {
@@ -240,5 +236,17 @@ public class ListFilterTests
         var populated = new ListFilter<int>(1, 2) { IsInverted = true };
         populated.ToString().Should().Be(
             "IsInverted: True, IsNull: False, IsNotNull: False, HasValue: True, Count: 2, Values: 1,2");
+    }
+
+    private static List<object?> CollectViaNonGenericEnumerator(IEnumerable source)
+    {
+        var items = new List<object?>();
+        var enumerator = source.GetEnumerator();
+        while (enumerator.MoveNext())
+        {
+            items.Add(enumerator.Current);
+        }
+
+        return items;
     }
 }

@@ -1,8 +1,8 @@
-﻿using Nest;
+﻿using Elastic.Clients.Elasticsearch.QueryDsl;
 
 namespace XSpecification.Elasticsearch;
 
 public interface ISpecification
 {
-    QueryContainer CreateFilterQuery(object filter);
+    Query CreateFilterQuery(object filter);
 }

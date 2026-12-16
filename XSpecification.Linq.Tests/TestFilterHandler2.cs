@@ -1,5 +1,4 @@
-﻿#nullable disable
-using System;
+﻿using System;
 
 using XSpecification.Core;
 using XSpecification.Linq.Handlers;

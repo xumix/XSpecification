@@ -1,14 +1,10 @@
-﻿using System.Linq.Expressions;
-using System.Reflection;
+using Elastic.Clients.Elasticsearch;
+using Elastic.Clients.Elasticsearch.QueryDsl;
 
 using Microsoft.Extensions.Logging;
 
-using Nest;
-
 using XSpecification.Core;
 using XSpecification.Elasticsearch.Pipeline;
-
-using LogLevel = Microsoft.Extensions.Logging.LogLevel;
 
 namespace XSpecification.Elasticsearch.Handlers;
 
@@ -24,68 +20,82 @@ public partial class StringFilterHandler : IFilterHandler
     /// <inheritdoc />
     public virtual void Handle(QueryContext context, Action<QueryContext> next)
     {
-        var ret = GetQuery(context);
-        if (ret != default)
-        {
-            LogCreatedStringExpressionQuery(ret.ToPrettyString());
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(next);
 
-            context.QueryContainer = context.QueryContainer && ret;
+        if (context.ModelProperty is not null && context.FilterPropertyValue is not null)
+        {
+            ReflectionHelper.CheckModelCompatibility(
+                context.FilterPropertyValue,
+                context.ModelProperty.PropertyType,
+                unwrapModelCollection: true);
+        }
+
+        var stringFilter = (StringFilter)context.FilterPropertyValue!;
+        var query = BuildQuery(context);
+
+        if (query is not null)
+        {
+            if (_logger.IsEnabled(LogLevel.Debug))
+            {
+                LogCreatedStringQuery(query.ToPrettyString());
+            }
+
+            if (stringFilter.IsInverted)
+            {
+                context.AddMustNot(query);
+            }
+            else
+            {
+                context.AddQuery(query);
+            }
         }
 
         next(context);
     }
 
+    /// <inheritdoc />
     public virtual bool CanHandle(QueryContext context)
     {
-        if (!typeof(StringFilter).IsAssignableFrom(context.FilterProperty!.PropertyType))
-        {
-            return false;
-        }
-
-        return true;
+        ArgumentNullException.ThrowIfNull(context);
+        return context.FilterPropertyValue is StringFilter;
     }
 
-    protected static QueryContainer? GetQuery(QueryContext context)
+    protected internal static Query? BuildQuery(QueryContext context)
     {
-        var stringFilter = (StringFilter)context.FilterPropertyValue!;
-        var isFullText = context.ModelProperty!.GetCustomAttribute<TextAttribute>() != null;
-        var fieldName = context.IndexFieldName;
+        ArgumentNullException.ThrowIfNull(context);
 
-        if (!stringFilter.HasValue())
+        var stringFilter = (StringFilter)context.FilterPropertyValue!;
+        if (stringFilter.IsEmpty())
         {
             return null;
         }
 
-        QueryBase? query =  stringFilter switch
+        var value = stringFilter.Value!;
+        var field = context.IndexFieldName;
+        var boost = !context.DisableScoring && !stringFilter.IsInverted ? context.Boost : null;
+
+        return stringFilter switch
         {
-            { Contains: true } => isFullText
-                ? new MatchQuery { Field = fieldName, Query = stringFilter.Value }
-                : new WildcardQuery { Field = fieldName, Value = $"*{stringFilter.Value}*" },
-            { StartsWith: true } => new WildcardQuery { Field = fieldName, Value = $"{stringFilter.Value}*" },
-            { EndsWith: true } => new WildcardQuery { Field = fieldName, Value = $"*{stringFilter.Value}" },
-            _ => null
+            { Contains: true } => context.IsFullText
+                ? new MatchQuery(field, value) { Boost = boost }
+                : new WildcardQuery(field) { Value = $"*{value}*", Boost = boost },
+            { StartsWith: true } => new WildcardQuery(field)
+            {
+                Value = $"{value}*",
+                Boost = boost,
+            },
+            { EndsWith: true } => new WildcardQuery(field)
+            {
+                Value = $"*{value}",
+                Boost = boost,
+            },
+            _ => context.IsFullText
+                ? new MatchPhraseQuery(field, value) { Boost = boost }
+                : new TermQuery(field, FieldValue.String(value)) { Boost = boost },
         };
-
-        if (query == null)
-        {
-            query = isFullText
-                ? new MatchPhraseQuery { Field = fieldName, Query = stringFilter.Value }
-                : new TermQuery { Field = fieldName, Value = stringFilter.Value };
-        }
-
-        if (stringFilter.IsInverted)
-        {
-            query = !query;
-        }
-
-        if (context.DisableScoring)
-        {
-            query = +query;
-        }
-
-        return query;
     }
 
-    [LoggerMessage(LogLevel.Debug, "Created String expression: {Query}")]
-    partial void LogCreatedStringExpressionQuery(string query);
+    [LoggerMessage(LogLevel.Debug, "Created String query: {Query}")]
+    partial void LogCreatedStringQuery(string query);
 }

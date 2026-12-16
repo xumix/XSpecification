@@ -1,18 +1,31 @@
-using System.Collections;
+using System.Collections.Concurrent;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq.Expressions;
 using System.Reflection;
 
 namespace XSpecification.Core;
 
+[RequiresUnreferencedCode("Specifications use reflection over TFilter/TModel properties; AOT trimming may remove members.")]
+[RequiresDynamicCode("Specifications use MakeGenericMethod and Expression.Compile() which are not AOT-friendly.")]
 public abstract class SpecificationBase<TModel, TFilter, TResult>
     where TFilter : class, new()
     where TModel : class, new()
 {
-    private static readonly PropertyInfo[] FilterProperties = typeof(TFilter).GetProperties();
+    private static readonly PropertyInfo[] FilterProperties = typeof(TFilter)
+        .GetProperties(BindingFlags.Public | BindingFlags.Instance)
+        .Where(static p => p.GetIndexParameters().Length == 0 && p.CanRead)
+        .GroupBy(static p => p.Name, StringComparer.Ordinal)
+        .Select(static g => g.OrderByDescending(static p => GetTypeDepth(p.DeclaringType)).First())
+        .ToArray();
 
     private static readonly Dictionary<string, PropertyInfo> ModelProperties = typeof(TModel)
-        .GetProperties()
-        .ToDictionary(s => s.Name);
+        .GetProperties(BindingFlags.Public | BindingFlags.Instance)
+        .Where(static p => p.GetIndexParameters().Length == 0 && p.CanRead)
+        .GroupBy(static p => p.Name, StringComparer.Ordinal)
+        .ToDictionary(
+            static g => g.Key,
+            static g => g.OrderByDescending(static p => GetTypeDepth(p.DeclaringType)).First(),
+            StringComparer.Ordinal);
 
     private static readonly Dictionary<string, LambdaExpression> ModelPropertyExpressions =
         ModelProperties.ToDictionary(k => k.Key, v =>
@@ -24,33 +37,73 @@ public abstract class SpecificationBase<TModel, TFilter, TResult>
             return lam;
         });
 
+    // Cache of compiled per-(model-property-type) thunks that dispatch into the
+    // generic abstract CreateResultFromFilterProperty<TProperty> (virtual call).
+    // This replaces dynamic MakeGenericMethod + Invoke on the hot path.
+    private static readonly ConcurrentDictionary<Type, GenericDispatcher> CreateResultDispatcherCache = new();
+
+    private static readonly MethodInfo OpenGenericCreateResultMethod = typeof(SpecificationBase<TModel, TFilter, TResult>)
+        .GetMethods(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)
+        .Single(m => m.Name == nameof(CreateResultFromFilterProperty)
+                     && m.IsGenericMethodDefinition);
+
     private readonly bool _disablePropertyAutoHandling;
+    private readonly List<string> _unmatchedProps;
+    private readonly Dictionary<string, FilterPropertyHandler> _explicitHandlers;
+
+    // Toggled on the first CreateFilterResult call to short-circuit subsequent
+    // CheckUnhandledProperties() invocations on the hot path.
+    private volatile bool _unhandledPropertiesChecked;
 
     protected SpecificationBase(bool disablePropertyAutoHandling)
     {
         _disablePropertyAutoHandling = disablePropertyAutoHandling;
 
-        var unmatched = FilterProperties.Select(s => s.Name)
-            .Where(f => !ModelProperties.ContainsKey(f));
+        var unmatched = disablePropertyAutoHandling
+            ? FilterProperties.Select(static s => s.Name)
+            : FilterProperties.Select(static s => s.Name).Where(static f => !ModelProperties.ContainsKey(f));
 
-        UnmatchedProps = new List<string>(unmatched);
-        ExplicitHandlers = new Dictionary<string, FilterPropertyHandler>();
+        _unmatchedProps = new List<string>(unmatched);
+        _explicitHandlers = new Dictionary<string, FilterPropertyHandler>();
     }
 
-    protected internal IList<string> UnmatchedProps { get; }
+    /// <summary>
+    /// Filter property names that are not yet mapped to a model property — either by convention
+    /// (same name on <typeparamref name="TModel"/>) or via an explicit <c>HandleField</c> /
+    /// <c>IgnoreField</c> registration. The collection becomes empty once all filter properties
+    /// are covered.
+    /// </summary>
+    protected IReadOnlyCollection<string> UnhandledFilterProperties => _unmatchedProps;
 
-    protected IDictionary<string, FilterPropertyHandler> ExplicitHandlers { get; }
+    /// <summary>Read-only view of explicit handlers registered via <c>HandleField</c>.</summary>
+    protected IReadOnlyDictionary<string, FilterPropertyHandler> ExplicitHandlers => _explicitHandlers;
+
+    /// <summary>
+    /// Legacy mutable accessor preserved for 1.x source compatibility — internal to allow
+    /// existing test fixtures to assert on it without exposing mutability publicly.
+    /// </summary>
+    [Obsolete("Use UnhandledFilterProperties (IReadOnlyCollection<string>). This member will become private in 3.0.")]
+    protected internal IList<string> UnmatchedProps => _unmatchedProps;
 
     protected virtual TResult CreateFilterResult(TFilter filter)
     {
+        ArgumentNullException.ThrowIfNull(filter);
+
+        if (!_unhandledPropertiesChecked)
+        {
+            // Validate spec configuration once on first use; not on every call.
+            CheckUnhandledProperties();
+            _unhandledPropertiesChecked = true;
+        }
+
         var results = new List<TResult>();
 
         foreach (var filterProperty in FilterProperties)
         {
-            if (ExplicitHandlers.TryGetValue(filterProperty.Name, out var handler))
+            if (_explicitHandlers.TryGetValue(filterProperty.Name, out var handler))
             {
                 var result = handler(filterProperty, filter);
-                if (result != null)
+                if (result is not null)
                 {
                     results.Add(result);
                 }
@@ -64,13 +117,11 @@ public abstract class SpecificationBase<TModel, TFilter, TResult>
             }
 
             var defHandler = CreateResultFromFilterProperty(filterProperty, filter);
-            if (defHandler != null)
+            if (defHandler is not null)
             {
                 results.Add(defHandler);
             }
         }
-
-        CheckUnhandledProperties();
 
         return CombineResults(results);
     }
@@ -79,67 +130,85 @@ public abstract class SpecificationBase<TModel, TFilter, TResult>
         Expression<Func<TFilter, TProp>> filterProp,
         FilterPropertyHandler handler)
     {
-        var member = ReflectionHelper.GetPropertyInfo(filterProp);
-        if (ExplicitHandlers.ContainsKey(member.Name))
-        {
-            throw new InvalidOperationException(
-                $"Unable add filter field handler: {filterProp}, property already handled");
-        }
+        ArgumentNullException.ThrowIfNull(filterProp);
+        ArgumentNullException.ThrowIfNull(handler);
 
-        UnmatchedProps.Remove(member.Name);
-        ExplicitHandlers[member.Name] = handler;
+        var member = ReflectionHelper.GetPropertyInfo(filterProp);
+        RegisterExplicitHandler(member, filterProp, handler);
     }
 
     protected virtual void HandleField<TFilterProp, TModelProp>(
         Expression<Func<TFilter, TFilterProp>> filterProp,
         Expression<Func<TModel, TModelProp>> entityProp)
     {
+        ArgumentNullException.ThrowIfNull(filterProp);
+        ArgumentNullException.ThrowIfNull(entityProp);
+
         var member = ReflectionHelper.GetPropertyInfo(filterProp);
-        if (ExplicitHandlers.ContainsKey(member.Name))
-        {
-            throw new InvalidOperationException(
-                $"Unable add filter field handler: {filterProp}, property already handled");
-        }
-
-        UnmatchedProps.Remove(member.Name);
-
         var valueGetter = filterProp.Compile();
-        ExplicitHandlers[member.Name] = (prop, filter) =>
-        {
-            var value = valueGetter(filter);
-            return CreateResultFromFilterProperty(prop, entityProp, value);
-        };
+        RegisterExplicitHandler(
+            member,
+            filterProp,
+            (prop, filter) =>
+            {
+                var value = valueGetter(filter);
+                return CreateResultFromFilterProperty(prop, entityProp, value);
+            });
+    }
+
+    /// <summary>
+    /// Register a filter property whose value is matched against any of the supplied model
+    /// properties (logical OR).
+    /// </summary>
+    protected void OrGroup<TFilterProp, TModelProp>(
+        Expression<Func<TFilter, TFilterProp>> filterProp,
+        params Expression<Func<TModel, TModelProp>>[] modelProps)
+    {
+        RegisterGroup(filterProp, modelProps, CombineOr);
+    }
+
+    /// <summary>
+    /// Register a filter property whose value must match all of the supplied model properties
+    /// (logical AND).
+    /// </summary>
+    protected void AndGroup<TFilterProp, TModelProp>(
+        Expression<Func<TFilter, TFilterProp>> filterProp,
+        params Expression<Func<TModel, TModelProp>>[] modelProps)
+    {
+        RegisterGroup(filterProp, modelProps, CombineAnd);
     }
 
     protected virtual void IgnoreField<TProp>(Expression<Func<TFilter, TProp>> filterProp)
     {
+        ArgumentNullException.ThrowIfNull(filterProp);
         HandleField(filterProp, (_, _) => default);
     }
 
     protected virtual TResult? CreateResultFromFilterProperty(PropertyInfo filterProperty, object? filter)
     {
-        ModelProperties.TryGetValue(filterProperty.Name, out var modelProperty);
-        var modelPropertyExpression = modelProperty != null
-            ? ModelPropertyExpressions[modelProperty.Name]
-            : null;
+        ArgumentNullException.ThrowIfNull(filterProperty);
 
-        var sourceValue = filterProperty.GetValue(filter);
-
-        if (modelProperty == null || sourceValue == null
-            || (sourceValue is string sourceText && string.IsNullOrEmpty(sourceText)))
+        if (filter is null || !ModelProperties.TryGetValue(filterProperty.Name, out var modelProperty))
         {
             return default;
         }
 
-        var ret = ReflectionHelper.CallGenericMethod(this,
-            nameof(CreateResultFromFilterProperty),
-            modelProperty.PropertyType,
-            new object?[] { filterProperty, modelPropertyExpression, sourceValue });
+        var sourceValue = filterProperty.GetValue(filter);
+        if (sourceValue is null || (sourceValue is string sourceText && string.IsNullOrEmpty(sourceText)))
+        {
+            return default;
+        }
 
-        return (TResult?)ret;
+        var modelPropertyExpression = ModelPropertyExpressions[modelProperty.Name];
+        var dispatcher = CreateResultDispatcherCache.GetOrAdd(modelProperty.PropertyType, BuildDispatcher);
+        return dispatcher(this, filterProperty, modelPropertyExpression, sourceValue);
     }
 
     protected abstract TResult CombineResults(IReadOnlyCollection<TResult> results);
+
+    protected virtual TResult CombineAnd(IReadOnlyCollection<TResult> results) => CombineResults(results);
+
+    protected abstract TResult CombineOr(IReadOnlyCollection<TResult> results);
 
     protected abstract TResult? CreateResultFromFilterProperty<TProperty>(
         PropertyInfo filterProp,
@@ -148,51 +217,124 @@ public abstract class SpecificationBase<TModel, TFilter, TResult>
 
     protected delegate TResult? FilterPropertyHandler(PropertyInfo prop, TFilter filter);
 
-    protected static Type GetPropertyFilterType(PropertyInfo filterProp, object sourceValue)
+    protected static void CheckModelCompatibility(object sourceValue, Type modelPropertyType) =>
+        ReflectionHelper.CheckModelCompatibility(sourceValue, modelPropertyType);
+
+    private static int GetTypeDepth(Type? type)
     {
-        Type filterPropType;
-        if (sourceValue is IEnumerable
-            && sourceValue is not string
-            && sourceValue is not IFilter)
+        var depth = 0;
+        while (type != null)
         {
-            var elementType = filterProp.PropertyType.GetGenericElementType();
-            filterPropType = elementType;
-        }
-        else
-        {
-            filterPropType = filterProp.PropertyType;
+            depth++;
+            type = type.BaseType;
         }
 
-        return filterPropType;
+        return depth;
     }
 
-    protected static void CheckTypeCompatibility(object sourceValue, Type propType)
+    private void RegisterExplicitHandler(PropertyInfo member, LambdaExpression filterProp, FilterPropertyHandler handler)
     {
-        var underlyingPropType = Nullable.GetUnderlyingType(propType) ?? propType;
-        var elementType = sourceValue is IEnumerable and not string
-            ? sourceValue.GetType().GetGenericElementType()
-            : null;
-        if (!propType.IsInstanceOfType(sourceValue)
-            && !(elementType != null
-                && (propType.IsAssignableFrom(elementType) || underlyingPropType.IsAssignableFrom(elementType))))
+        if (!_unmatchedProps.Remove(member.Name) && _explicitHandlers.ContainsKey(member.Name))
         {
-            throw new InvalidOperationException(string.Format(
-                "Filter property type: '{0}' does not match with source value type: '{1}'",
-                propType.Name,
-                sourceValue.GetType().Name));
+            throw new InvalidOperationException(
+                $"Unable add filter field handler: {filterProp}, property already handled");
         }
+
+        _explicitHandlers[member.Name] = handler;
+
+        // Re-validate on next CreateFilterResult call.
+        _unhandledPropertiesChecked = false;
+    }
+
+    private void RegisterGroup<TFilterProp, TModelProp>(
+        Expression<Func<TFilter, TFilterProp>> filterProp,
+        Expression<Func<TModel, TModelProp>>[] modelProps,
+        Func<IReadOnlyCollection<TResult>, TResult> combine)
+    {
+        ArgumentNullException.ThrowIfNull(filterProp);
+        ArgumentNullException.ThrowIfNull(modelProps);
+
+        if (modelProps.Length == 0)
+        {
+            throw new ArgumentException("At least one model property must be specified.", nameof(modelProps));
+        }
+
+        foreach (var modelProp in modelProps)
+        {
+            ArgumentNullException.ThrowIfNull(modelProp, nameof(modelProps));
+        }
+
+        var valueGetter = filterProp.Compile();
+        HandleField(filterProp, (prop, filter) =>
+        {
+            var value = valueGetter(filter);
+            if (value is null)
+            {
+                return default;
+            }
+
+            var branchResults = new List<TResult>(modelProps.Length);
+            foreach (var modelProp in modelProps)
+            {
+                var result = CreateResultFromFilterProperty(prop, modelProp, value);
+                if (result is not null)
+                {
+                    branchResults.Add(result);
+                }
+            }
+
+            return branchResults.Count switch
+            {
+                0 => default,
+                1 => branchResults[0],
+                _ => combine(branchResults),
+            };
+        });
+    }
+
+    private static GenericDispatcher BuildDispatcher(Type modelPropertyType)
+    {
+        var closedMethod = OpenGenericCreateResultMethod.MakeGenericMethod(modelPropertyType);
+
+        var instanceParam = Expression.Parameter(typeof(SpecificationBase<TModel, TFilter, TResult>), "instance");
+        var filterPropParam = Expression.Parameter(typeof(PropertyInfo), "filterProp");
+        var modelPropExprParam = Expression.Parameter(typeof(LambdaExpression), "modelPropExpr");
+        var sourceValueParam = Expression.Parameter(typeof(object), "sourceValue");
+
+        // Cast LambdaExpression -> Expression<Func<TModel, TProperty>> (typed)
+        var typedExpression = typeof(Expression<>)
+            .MakeGenericType(typeof(Func<,>).MakeGenericType(typeof(TModel), modelPropertyType));
+
+        var castedExpr = Expression.TypeAs(modelPropExprParam, typedExpression);
+
+        var call = Expression.Call(instanceParam, closedMethod, filterPropParam, castedExpr, sourceValueParam);
+
+        var lambda = Expression.Lambda<GenericDispatcher>(
+            call,
+            instanceParam,
+            filterPropParam,
+            modelPropExprParam,
+            sourceValueParam);
+
+        return lambda.Compile();
     }
 
     private void CheckUnhandledProperties()
     {
-        if (!UnmatchedProps.Any())
+        if (_unmatchedProps.Count == 0)
         {
             return;
         }
 
         throw new InvalidOperationException(
             $"Filter '{typeof(TFilter)}' properties " +
-            $"'{string.Join(",", UnmatchedProps.Select(s => s.ToString()))}'" +
+            $"'{string.Join(",", _unmatchedProps)}'" +
             $" are not mapped to entity '{typeof(TModel)}' fields");
     }
+
+    private delegate TResult? GenericDispatcher(
+        SpecificationBase<TModel, TFilter, TResult> instance,
+        PropertyInfo filterProperty,
+        LambdaExpression? modelPropertyExpression,
+        object? sourceValue);
 }

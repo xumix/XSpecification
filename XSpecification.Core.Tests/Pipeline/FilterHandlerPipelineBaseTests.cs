@@ -91,6 +91,19 @@ public class FilterHandlerPipelineBaseTests
     }
 
     [Test]
+    public void Constructor_ThrowsOnNullArguments()
+    {
+        using var provider = new ServiceCollection().BuildServiceProvider();
+        var handlers = new TestHandlerCollection();
+
+        var nullProvider = () => new TestPipeline(null!, handlers);
+        var nullHandlers = () => new TestPipeline(provider, null!);
+
+        nullProvider.Should().Throw<ArgumentNullException>();
+        nullHandlers.Should().Throw<ArgumentNullException>();
+    }
+
+    [Test]
     public void Execute_EmptyPipeline_DoesNothing()
     {
         using var provider = new ServiceCollection().BuildServiceProvider();
@@ -103,10 +116,15 @@ public class FilterHandlerPipelineBaseTests
     }
 
     [Test]
-    public void Execute_RunsHandlersInOrder_SkipsNonMatching_AndCachesEntryPoint()
+    public void Execute_BuildsPipelineLazilyOnce_RunsHandlersInOrder_AndSkipsNonMatching()
     {
+        var resolveCount = 0;
         var services = new ServiceCollection();
-        services.AddSingleton<HandlerA>();
+        services.AddTransient(_ =>
+        {
+            resolveCount++;
+            return new HandlerA();
+        });
         services.AddSingleton<SkippedHandler>();
         services.AddSingleton<HandlerB>();
         using var provider = services.BuildServiceProvider();
@@ -117,6 +135,7 @@ public class FilterHandlerPipelineBaseTests
         handlers.AddLast(typeof(HandlerB));
 
         var pipeline = new TestPipeline(provider, handlers);
+        resolveCount.Should().Be(0);
 
         var first = new TestContext();
         var second = new TestContext();
@@ -124,6 +143,7 @@ public class FilterHandlerPipelineBaseTests
         pipeline.Execute(first);
         pipeline.Execute(second);
 
+        resolveCount.Should().Be(1);
         first.Trace.Should().Equal("A", "B");
         second.Trace.Should().Equal("A", "B");
     }

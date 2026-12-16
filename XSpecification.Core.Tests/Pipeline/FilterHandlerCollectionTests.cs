@@ -32,7 +32,22 @@ public class FilterHandlerCollectionTests
     }
 
     [Test]
-    public void AddBefore_InsertsBeforeAnchor_AndThrowsWhenAnchorMissing()
+    public void AddFirstAndAddLast_MaintainInsertionOrderAndCount()
+    {
+        var collection = new TestHandlerCollection();
+
+        collection.Count.Should().Be(0);
+
+        collection.AddLast(typeof(HandlerB));
+        collection.AddFirst(typeof(HandlerA));
+        collection.AddLast(typeof(HandlerC));
+
+        collection.Count.Should().Be(3);
+        collection.Should().Equal(typeof(HandlerA), typeof(HandlerB), typeof(HandlerC));
+    }
+
+    [Test]
+    public void AddBefore_InsertsBeforeAnchor_AndThrowsWhenAnchorMissingOrNull()
     {
         var collection = new TestHandlerCollection();
         collection.AddLast(typeof(HandlerB));
@@ -40,12 +55,15 @@ public class FilterHandlerCollectionTests
         collection.AddBefore<HandlerB>(typeof(HandlerA));
         collection.Should().Equal(typeof(HandlerA), typeof(HandlerB));
 
-        var act = () => collection.AddBefore<MissingHandler>(typeof(HandlerC));
-        act.Should().Throw<ArgumentException>().WithMessage("*MissingHandler*");
+        var missingAct = () => collection.AddBefore<MissingHandler>(typeof(HandlerC));
+        missingAct.Should().Throw<ArgumentException>().WithMessage("*MissingHandler*");
+
+        var nullAct = () => collection.AddBefore<HandlerB>(null!);
+        nullAct.Should().Throw<ArgumentNullException>();
     }
 
     [Test]
-    public void AddAfter_InsertsAfterAnchor_AndThrowsWhenAnchorMissing()
+    public void AddAfter_InsertsAfterAnchor_AndThrowsWhenAnchorMissingOrNull()
     {
         var collection = new TestHandlerCollection();
         collection.AddLast(typeof(HandlerA));
@@ -53,61 +71,90 @@ public class FilterHandlerCollectionTests
         collection.AddAfter<HandlerA>(typeof(HandlerB));
         collection.Should().Equal(typeof(HandlerA), typeof(HandlerB));
 
-        var act = () => collection.AddAfter<MissingHandler>(typeof(HandlerC));
-        act.Should().Throw<ArgumentException>().WithMessage("*MissingHandler*");
+        var missingAct = () => collection.AddAfter<MissingHandler>(typeof(HandlerC));
+        missingAct.Should().Throw<ArgumentException>().WithMessage("*MissingHandler*");
+
+        var nullAct = () => collection.AddAfter<HandlerA>(null!);
+        nullAct.Should().Throw<ArgumentNullException>();
     }
 
     [Test]
-    public void Enumerator_EmptyCollection_HandlesMoveNextAndCurrentThrows()
+    public void AddFirst_AddLast_AndContains_ThrowOnNull()
     {
         var collection = new TestHandlerCollection();
-        using var enumerator = collection.GetEnumerator();
 
-        var beforeStart = () => enumerator.Current;
-        var beforeStartNonGeneric = () => ((IEnumerator)enumerator).Current;
+        var nullFirst = () => collection.AddFirst(null!);
+        var nullLast = () => collection.AddLast(null!);
+        var nullContains = () => collection.Contains(null!);
 
-        beforeStart.Should().Throw<InvalidOperationException>();
-        beforeStartNonGeneric.Should().Throw<InvalidOperationException>();
-
-        enumerator.MoveNext().Should().BeFalse();
-        enumerator.MoveNext().Should().BeFalse();
-
-        var afterEnd = () => enumerator.Current;
-        afterEnd.Should().Throw<InvalidOperationException>();
+        nullFirst.Should().Throw<ArgumentNullException>();
+        nullLast.Should().Throw<ArgumentNullException>();
+        nullContains.Should().Throw<ArgumentNullException>();
     }
 
     [Test]
-    public void Enumerator_PopulatedCollection_IteratesResetsAndThrowsOutOfBounds()
+    public void Contains_AndClear_WorkAsExpected()
     {
         var collection = new TestHandlerCollection();
         collection.AddLast(typeof(HandlerA));
         collection.AddLast(typeof(HandlerB));
 
-        using var enumerator = collection.GetEnumerator();
-        var nonGeneric = (IEnumerator)enumerator;
+        collection.Contains(typeof(HandlerA)).Should().BeTrue();
+        collection.Contains(typeof(HandlerC)).Should().BeFalse();
 
-        enumerator.MoveNext().Should().BeTrue();
-        enumerator.Current.Should().Be(typeof(HandlerA));
-        nonGeneric.Current.Should().Be(typeof(HandlerA));
+        collection.Clear();
 
-        enumerator.MoveNext().Should().BeTrue();
-        enumerator.Current.Should().Be(typeof(HandlerB));
+        collection.Count.Should().Be(0);
+        collection.Contains(typeof(HandlerA)).Should().BeFalse();
+        collection.Should().BeEmpty();
+    }
 
-        enumerator.MoveNext().Should().BeFalse();
-        enumerator.MoveNext().Should().BeFalse();
+    [Test]
+    public void EnumerateReversed_YieldsHandlersFromLastToFirst()
+    {
+        var collection = new TestHandlerCollection();
+        collection.EnumerateReversed().Should().BeEmpty();
 
-        var afterEnd = () => enumerator.Current;
-        afterEnd.Should().Throw<InvalidOperationException>();
+        collection.AddLast(typeof(HandlerA));
+        collection.AddLast(typeof(HandlerB));
+        collection.AddLast(typeof(HandlerC));
 
-        enumerator.Reset();
-        enumerator.MoveNext().Should().BeTrue();
-        enumerator.Current.Should().Be(typeof(HandlerA));
+        collection.EnumerateReversed().Should().Equal(typeof(HandlerC), typeof(HandlerB), typeof(HandlerA));
+    }
+
+    [Test]
+    public void Enumerators_IterateEmptyAndPopulatedCollections()
+    {
+        var empty = new TestHandlerCollection();
+        using (var emptyEnumerator = empty.GetEnumerator())
+        {
+            emptyEnumerator.MoveNext().Should().BeFalse();
+        }
+
+        var collection = new TestHandlerCollection();
+        collection.AddLast(typeof(HandlerA));
+        collection.AddLast(typeof(HandlerB));
+
+        var viaGeneric = new List<Type>();
+        using (var enumerator = collection.GetEnumerator())
+        {
+            while (enumerator.MoveNext())
+            {
+                viaGeneric.Add(enumerator.Current);
+            }
+
+            ((IEnumerator)enumerator).Reset();
+            enumerator.MoveNext().Should().BeTrue();
+            enumerator.Current.Should().Be(typeof(HandlerA));
+        }
+
+        viaGeneric.Should().Equal(typeof(HandlerA), typeof(HandlerB));
 
         var viaNonGeneric = new List<object?>();
-        var nonGenericFromCollection = ((IEnumerable)collection).GetEnumerator();
-        while (nonGenericFromCollection.MoveNext())
+        var nonGenericEnumerator = ((IEnumerable)collection).GetEnumerator();
+        while (nonGenericEnumerator.MoveNext())
         {
-            viaNonGeneric.Add(nonGenericFromCollection.Current);
+            viaNonGeneric.Add(nonGenericEnumerator.Current);
         }
 
         viaNonGeneric.Should().Equal(typeof(HandlerA), typeof(HandlerB));

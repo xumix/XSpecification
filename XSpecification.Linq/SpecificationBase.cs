@@ -1,14 +1,10 @@
 using System.Linq.Expressions;
 using System.Reflection;
 
-using LinqKit;
-
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 
+using XSpecification.Core;
 using XSpecification.Linq.Pipeline;
-
-using Options = XSpecification.Core.Options;
 
 namespace XSpecification.Linq;
 
@@ -23,16 +19,40 @@ public abstract class SpecificationBase<TModel, TFilter>
 
     protected SpecificationBase(
         ILogger<SpecificationBase<TModel, TFilter>> logger,
-        IOptions<Options> options,
+        LinqSpecificationConfiguration configuration,
         IFilterHandlerPipeline<TModel> handlerPipeline)
-        : base(options.Value.DisablePropertyAutoHandling)
+        : base((configuration ?? throw new ArgumentNullException(nameof(configuration))).DisablePropertyAutoHandling)
     {
+        ArgumentNullException.ThrowIfNull(logger);
+        ArgumentNullException.ThrowIfNull(handlerPipeline);
+
         _logger = logger;
         _handlerPipeline = handlerPipeline;
     }
 
+    /// <summary>
+    /// Backward-compatible constructor that accepts the legacy <see cref="Options"/> wrapped in
+    /// <see cref="Microsoft.Extensions.Options.IOptions{TOptions}"/>. Prefer the
+    /// <see cref="LinqSpecificationConfiguration"/> overload.
+    /// </summary>
+    [Obsolete("Use the LinqSpecificationConfiguration overload. This constructor will be removed in 3.0.")]
+    protected SpecificationBase(
+        ILogger<SpecificationBase<TModel, TFilter>> logger,
+        Microsoft.Extensions.Options.IOptions<Options> options,
+        IFilterHandlerPipeline<TModel> handlerPipeline)
+        : this(
+            logger,
+            new LinqSpecificationConfiguration
+            {
+                DisablePropertyAutoHandling = (options ?? throw new ArgumentNullException(nameof(options))).Value.DisablePropertyAutoHandling,
+            },
+            handlerPipeline)
+    {
+    }
+
     public virtual Expression<Func<TModel, bool>> CreateFilterExpression(TFilter filter)
     {
+        ArgumentNullException.ThrowIfNull(filter);
         return CreateFilterResult(filter);
     }
 
@@ -43,24 +63,22 @@ public abstract class SpecificationBase<TModel, TFilter>
     {
         return CreateResultFromFilterProperty(filterProp, modelProp, sourceValue);
     }
-    protected override Expression<Func<TModel, bool>> CombineResults(
-        IReadOnlyCollection<Expression<Func<TModel, bool>>> results)
-    {
-        var result = PredicateBuilder.New<TModel>(true);
-        foreach (var expression in results)
-        {
-            result.And(expression);
-        }
 
-        var optimized = ExpressionOptimizer.tryVisit(result);
-        return (Expression<Func<TModel, bool>>)optimized;
-    }
+    protected override Expression<Func<TModel, bool>> CombineResults(
+        IReadOnlyCollection<Expression<Func<TModel, bool>>> results) =>
+        Combine(results, ParameterVisitor.AndAlso);
+
+    protected override Expression<Func<TModel, bool>> CombineOr(
+        IReadOnlyCollection<Expression<Func<TModel, bool>>> results) =>
+        Combine(results, ParameterVisitor.OrElse);
 
     protected override Expression<Func<TModel, bool>>? CreateResultFromFilterProperty<TProperty>(
         PropertyInfo filterProp,
         Expression<Func<TModel, TProperty>>? modelProp,
         object? sourceValue)
     {
+        ArgumentNullException.ThrowIfNull(filterProp);
+
         if (modelProp == null || sourceValue == null
             || (sourceValue is string sourceText && string.IsNullOrEmpty(sourceText)))
         {
@@ -69,15 +87,14 @@ public abstract class SpecificationBase<TModel, TFilter>
 
         try
         {
-            var propertyFilterType = GetPropertyFilterType(filterProp, sourceValue);
-            CheckTypeCompatibility(sourceValue, propertyFilterType);
+            var modelProperty = ReflectionHelper.GetPropertyInfo(modelProp);
 
             var context = new LinqFilterContext<TModel>
             {
                 FilterProperty = filterProp,
                 FilterPropertyValue = sourceValue,
-                ModelProperty = (modelProp.Body as MemberExpression)!.Member as PropertyInfo,
-                ModelPropertyExpression = modelProp
+                ModelProperty = modelProperty,
+                ModelPropertyExpression = modelProp,
             };
 
             _handlerPipeline.Execute(context);
@@ -87,7 +104,7 @@ public abstract class SpecificationBase<TModel, TFilter>
         catch (Exception e)
         {
             var format = "Unable to create filter {2} for property: {0}, model field: {1}";
-            _logger.LogError(e, format, filterProp.Name, modelProp.Name, GetType());
+            _logger.LogError(e, format, filterProp.Name, modelProp.Body, GetType());
             throw new AggregateException(string.Format(format, filterProp.Name, modelProp.Body, GetType().Name),
                 e);
         }
@@ -96,6 +113,29 @@ public abstract class SpecificationBase<TModel, TFilter>
     /// <inheritdoc />
     LambdaExpression ISpecification.CreateFilterExpression(object filter)
     {
+        ArgumentNullException.ThrowIfNull(filter);
         return CreateFilterExpression((TFilter)filter);
+    }
+
+    private static Expression<Func<TModel, bool>> Combine(
+        IReadOnlyCollection<Expression<Func<TModel, bool>>> results,
+        Func<Expression<Func<TModel, bool>>, Expression<Func<TModel, bool>>, Expression<Func<TModel, bool>>> merge)
+    {
+        ArgumentNullException.ThrowIfNull(results);
+
+        Expression<Func<TModel, bool>>? combined = null;
+        foreach (var expression in results)
+        {
+            if (expression is null)
+            {
+                continue;
+            }
+
+            combined = combined is null
+                ? expression
+                : merge(combined, expression);
+        }
+
+        return combined ?? (static _ => true);
     }
 }
